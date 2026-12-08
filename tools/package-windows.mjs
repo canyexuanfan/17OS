@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process'
 import {lstat,mkdir,mkdtemp,opendir,readFile,rename,rm,writeFile} from 'node:fs/promises'
 import {basename,dirname,resolve} from 'node:path'
 import {promisify} from 'node:util'
-import {buildWindowsInstaller,readWindowsVCRuntime,verifyWindowsInstallerToolchain,windowsRuntimePaths}
+import {buildWindowsInstaller,buildWindowsLauncherResource,readWindowsVCRuntime,verifyWindowsInstallerToolchain,windowsRuntimePaths}
   from './windows-installer.mjs'
 import {desktopApplicationSources,desktopPackageVersion,hashPackageFile,inside,unredirectedDirectory} from './package-files.mjs'
 
@@ -91,7 +91,8 @@ async function build(){
     const encoding=await run('git',['ls-tree','--full-tree','-r','--name-only','-z',git,'--','host','plugins','package.json'],stage,10000,
       {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
     const tracked=desktopApplicationSources(encoding.stdout.toString('utf8').split('\0'))
-    const required=['package.json','host/main.mjs','host/preload.cjs','host/renderer/index.html','plugins/marketplace/source.json']
+    const required=['package.json','host/main.mjs','host/preload.cjs','host/renderer/index.html',
+      'host/assets/desktop-mark.ico','plugins/marketplace/source.json']
     if(tracked.length>96||required.some(path=>!tracked.includes(path)))throw Error('invalid application source inventory')
     for(const path of tracked){
       if(!/^(host\/|plugins\/|package\.json$)/.test(path)||path.split('/').includes('..'))throw Error('invalid app source')
@@ -107,8 +108,11 @@ async function build(){
     const {stdout:source}=await run('git',['show',git+':native/launcher.rs'],stage,10000,
       {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
     await writeFile(nativeSource,source,{flag:'wx'})
+    const {stdout:iconBytes}=await run('git',['show',git+':host/assets/desktop-mark.ico'],stage,10000,
+      {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
+    const launcherRes=await buildWindowsLauncherResource({stage,iconBytes,version})
     await run('rustc',['--edition=2024','--target=x86_64-pc-windows-msvc','-C','opt-level=s','-C','strip=symbols',
-      '-C','panic=abort',nativeSource,'-o',launcher],stage,120000)
+      '-C','panic=abort','-C','link-arg='+launcherRes,nativeSource,'-o',launcher],stage,120000)
     const files=await readPayload(payload)
     if(await currentSource()!==git)throw Error('Windows setup source changed')
     const output=await buildWindowsInstaller({compiler,directory:payload,version,files,target})

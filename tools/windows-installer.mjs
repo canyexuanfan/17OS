@@ -53,7 +53,8 @@ export function installerInputs(directory, version, files) {
     bytes += entry.bytes
     if (bytes > installerLimit) throw new Error('Installer payload exceeds the byte limit')
   }
-  for (const path of ['17os.exe', 'runtime/17osruntime.exe', 'runtime/resources/app/package.json']) {
+  for (const path of ['17os.exe', 'runtime/17osruntime.exe', 'runtime/resources/app/package.json',
+    'runtime/resources/app/host/assets/desktop-mark.ico']) {
     if (!owned.has(path)) throw new Error(`Required installer program file is missing: ${path}`)
   }
   const receipt = ['shiqi-desktop-install-v1\t' + version,
@@ -191,6 +192,73 @@ export async function verifyInstallerSources(stage, sources) {
       throw new Error(`Installer source identity changed: ${path}`)
     }
   }
+}
+
+export async function buildWindowsLauncherResource({ stage, iconBytes, version }) {
+  desktopPackageVersion(version)
+  if (!inside(temporaryRoot, stage)) throw new Error('Launcher resource requires a managed temporary directory')
+  await unredirectedDirectory(stage)
+  if (!Buffer.isBuffer(iconBytes) || iconBytes.length < 64 || iconBytes.length > installerSourceLimit) {
+    throw new Error('Invalid Windows launcher icon bytes')
+  }
+  const run = (file, args, timeout) => execute(file, args, {
+    cwd: stage, windowsHide: true, timeout, maxBuffer: 262144,
+    env: { ...process.env, TMP: stage, TEMP: stage, TMPDIR: stage },
+  })
+  const { programFiles } = await visualCppInstallation(run)
+  const sdk = resolve(programFiles, 'Windows Kits/10')
+  const binRoot = resolve(sdk, 'bin')
+  const versions = (await readdir(binRoot)).filter(entry => /^10\.0\.\d+\.\d+$/.test(entry))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+  let rcPath = null
+  for (const candidate of [...versions.map(v => resolve(binRoot, v, 'x64/rc.exe')), resolve(binRoot, 'x64/rc.exe')]) {
+    if (await lstat(candidate).then(item => item.isFile(), () => false)) {
+      rcPath = candidate
+      break
+    }
+  }
+  if (!rcPath) throw new Error('Windows SDK x64 rc.exe is required to embed launcher icon resources')
+  const [major, minor, patch] = version.split('.').map(Number)
+  const iconFile = resolve(stage, 'launcher-mark.ico')
+  const rcFile = resolve(stage, 'launcher.rc')
+  const resFile = resolve(stage, 'launcher.res')
+  await writeFile(iconFile, iconBytes, { flag: 'wx' })
+  const rcSource = '\uFEFF' + [
+    '1 ICON "launcher-mark.ico"',
+    '1 VERSIONINFO',
+    `FILEVERSION ${major},${minor},${patch},0`,
+    `PRODUCTVERSION ${major},${minor},${patch},0`,
+    'FILEFLAGSMASK 0x3fL',
+    'FILEFLAGS 0x0L',
+    'FILEOS 0x40004L',
+    'FILETYPE 0x1L',
+    'FILESUBTYPE 0x0L',
+    'BEGIN',
+    '  BLOCK "StringFileInfo"',
+    '  BEGIN',
+    '    BLOCK "080404b0"',
+    '    BEGIN',
+    '      VALUE "CompanyName", "十七°OS\\0"',
+    '      VALUE "FileDescription", "十七°OS\\0"',
+    `      VALUE "FileVersion", "${version}\\0"`,
+    '      VALUE "InternalName", "17OS.exe\\0"',
+    '      VALUE "OriginalFilename", "17OS.exe\\0"',
+    '      VALUE "ProductName", "十七°OS\\0"',
+    `      VALUE "ProductVersion", "${version}\\0"`,
+    '    END',
+    '  END',
+    '  BLOCK "VarFileInfo"',
+    '  BEGIN',
+    '    VALUE "Translation", 0x0804, 1200',
+    '  END',
+    'END',
+    '',
+  ].join('\r\n')
+  await writeFile(rcFile, Buffer.from(rcSource, 'utf16le'), { flag: 'wx' })
+  await run(rcPath, ['/nologo', '/fo', resFile, rcFile], 20_000)
+  const resIdentity = await fileIdentity(resFile)
+  if (!resIdentity.bytes) throw new Error('rc.exe did not produce launcher.res')
+  return resFile
 }
 
 async function buildWizardControls(stage, run, output) {

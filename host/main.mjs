@@ -30,6 +30,7 @@ if((await realpath(local)).toLowerCase()!==local.toLowerCase())throw Error('prof
 app.setPath('userData',local)
 app.setPath('sessionData',join(local,'session'))
 app.setName('十七°OS')
+if(process.platform==='win32')app.setAppUserModelId?.('Shiqi.17OS')
 app.enableSandbox()
 app.disableHardwareAcceleration()
 // The renderer only loads local resources. Downloads run in the main process.

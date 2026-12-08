@@ -107,6 +107,11 @@ internal static class DesktopSetupShortcuts
 
     internal static string ProductIcon(string executable)
     {
+        return Path.Combine(Path.GetDirectoryName(executable), "runtime", "resources", "app", "host", "assets", "desktop-mark.ico");
+    }
+
+    internal static string LegacyProductIcon(string executable)
+    {
         return Path.Combine(Path.GetDirectoryName(executable), "resources", "app", "dist", "main", "desktop-mark.ico");
     }
 
@@ -144,7 +149,9 @@ internal static class DesktopSetupShortcuts
                     return State.Foreign;
                 if (String.Equals(icon.ToString(), ProductIcon(executable), StringComparison.OrdinalIgnoreCase))
                     return State.Owned;
-                return String.Equals(icon.ToString(), executable, StringComparison.OrdinalIgnoreCase) ? State.Legacy : State.Foreign;
+                return (String.Equals(icon.ToString(), executable, StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(icon.ToString(), LegacyProductIcon(executable), StringComparison.OrdinalIgnoreCase))
+                    ? State.Legacy : State.Foreign;
             }
             return allowLegacy && description.Length == 0 ? State.Legacy : State.Foreign;
         }

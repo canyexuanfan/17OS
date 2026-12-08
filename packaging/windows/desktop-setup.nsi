@@ -153,9 +153,9 @@ FunctionEnd
 
 !macro WizardAction control left width
     !insertmacro WizardScale $R4 ${left}
-    !insertmacro WizardScale $R5 380
+    !insertmacro WizardScale $R5 378
     !insertmacro WizardScale $R6 ${width}
-    !insertmacro WizardScale $R7 36
+    !insertmacro WizardScale $R7 40
     System::Call 'user32::SetWindowPos(p ${control}, p 0, i $R4, i $R5, i $R6, i $R7, i 0x14)'
     SendMessage ${control} ${WM_SETFONT} $WizardActionFont 1
 !macroend
@@ -316,11 +316,11 @@ FunctionEnd
 
 !macro PageButtons next nextRole nextTip cancel
     GetDlgItem $0 $HWNDPARENT 1
-    !insertmacro WizardAction $0 534 112
+    !insertmacro WizardAction $0 532 116
     SendMessage $0 ${WM_SETTEXT} 0 "STR:${next}"
     !insertmacro ThemeWizardControl $0 ${nextRole} "${nextTip}"
     GetDlgItem $0 $HWNDPARENT 2
-    !insertmacro WizardAction $0 434 92
+    !insertmacro WizardAction $0 430 96
     SendMessage $0 ${WM_SETTEXT} 0 "STR:${cancel}"
     !insertmacro ThemeWizardControl $0 0 "退出安装向导（未提交的文件不会改动系统）"
     ShowWindow $0 ${SW_SHOWNA}
@@ -455,7 +455,7 @@ Function ShowDestination
     !insertmacro PageButtons "开始安装" 6 "将程序文件独立部署至所选目录" "取消"
     !insertmacro HideWizardControl 2
     GetDlgItem $0 $HWNDPARENT 3
-    !insertmacro WizardAction $0 434 92
+    !insertmacro WizardAction $0 430 96
     SendMessage $0 ${WM_SETTEXT} 0 "STR:返回"
     !insertmacro ThemeWizardControl $0 0 "返回上一页查看产品特性概览"
     ShowWindow $0 ${SW_SHOWNA}
@@ -477,7 +477,7 @@ Function ShowDestination
     !insertmacro ThemeWizardSurface ThemePath $DirectoryBox
     ${NSD_CreateButton} 0 0 1 1 "浏览更改…"
     Pop $0
-    !insertmacro PagePos $0 496 148 92 36
+    !insertmacro PagePos $0 494 146 96 40
     SendMessage $0 ${WM_SETFONT} $WizardActionFont 1
     ${NSD_OnClick} $0 PickDestination
     !insertmacro ThemeWizardControl $0 0 "浏览并选择目标磁盘目录（推荐选择固态硬盘分区）"
@@ -643,6 +643,7 @@ Function FinishCompletion
         ${NSD_SetText} $ShortcutStatus "无法更新快捷方式。$\r$\n$1"
         Abort
     ${EndIf}
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !endif
     ${NSD_GetState} $LaunchChoice $0
     ${If} $0 == ${BST_CHECKED}
@@ -858,9 +859,10 @@ Section
 !ifndef S17_SETUP_FIXTURE
     ClearErrors
     WriteRegStr HKCU "${Registration}" "DisplayName" "${ProductName}"
+    WriteRegStr HKCU "${Registration}" "Publisher" "${ProductName}"
     WriteRegStr HKCU "${Registration}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKCU "${Registration}" "InstallLocation" "$INSTDIR"
-    WriteRegStr HKCU "${Registration}" "DisplayIcon" "$INSTDIR\17OS.exe"
+    WriteRegStr HKCU "${Registration}" "DisplayIcon" "$INSTDIR\17OS.exe,0"
     WriteRegStr HKCU "${Registration}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${Registration}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
     WriteRegDWORD HKCU "${Registration}" "NoModify" 1
@@ -870,6 +872,7 @@ Section
         StrCpy $Result 15
         Goto install_result
     ${EndIf}
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
     ${If} ${Silent}
         nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" shortcut-apply "$INSTDIR" $ShortcutChoices $ShortcutMode'
         !insertmacro VerifyShortcuts "程序已安装。Windows 未能更新所选快捷方式，请再次运行安装程序。"

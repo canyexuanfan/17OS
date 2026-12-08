@@ -626,22 +626,27 @@ static void draw_button(const NMCUSTOMDRAW *draw, const ButtonAppearance *appear
 
         /* Primary / PrimaryArrow / Secondary Action Pill Buttons */
         {
+            float pad = dipf(2.5f, dpi);
             float yOff = pressed ? dipf(0.8f, dpi) : 0.0f;
             float rad = dipf(9.0f, dpi);
             BOOL isPrim = (appearance->role == Primary || appearance->role == PrimaryArrow);
+            if (!disabled && focus_visible(button)) {
+                aa_round_box(g, dipf(0.75f, dpi), dipf(0.75f, dpi), (float)w - dipf(1.5f, dpi), (float)h - dipf(1.5f, dpi),
+                             rad + dipf(1.6f, dpi), 0, 0, MAKE_ARGB(195, 15, 118, 106), dipf(1.5f, dpi));
+            }
             if (disabled) {
-                aa_round_box(g, 0.75f, 0.75f, (float)w - 1.5f, (float)h - 1.5f, rad,
+                aa_round_box(g, pad, pad, (float)w - pad * 2.0f, (float)h - pad * 2.0f, rad,
                              MAKE_ARGB(255, 234, 235, 230), 0, MAKE_ARGB(255, 214, 218, 215), dipf(1.0f, dpi));
             } else if (isPrim) {
                 COLORREF topC = blend_rgb(colAccentTop, colAccent, hoverA);
                 COLORREF botC = blend_rgb(colAccent, colAccentDark, hoverA);
-                aa_round_box(g, 0.75f, 0.75f + yOff, (float)w - 1.5f, (float)h - 1.5f - yOff, rad,
+                aa_round_box(g, pad, pad + yOff, (float)w - pad * 2.0f, (float)h - pad * 2.0f - yOff, rad,
                              COLORREF_TO_ARGB(255, topC), COLORREF_TO_ARGB(255, botC),
                              COLORREF_TO_ARGB(255, botC), dipf(1.0f, dpi));
             } else {
                 COLORREF fillC = blend_rgb(colRaised, colWash, hoverA * 180 / 255);
                 COLORREF edgeC = blend_rgb(RGB(203, 211, 208), colAccent, hoverA);
-                aa_round_box(g, 0.75f, 0.75f + yOff, (float)w - 1.5f, (float)h - 1.5f - yOff, rad,
+                aa_round_box(g, pad, pad + yOff, (float)w - pad * 2.0f, (float)h - pad * 2.0f - yOff, rad,
                              COLORREF_TO_ARGB(255, fillC), 0, COLORREF_TO_ARGB(255, edgeC), dipf(1.1f, dpi));
             }
 
@@ -649,7 +654,7 @@ static void draw_button(const NMCUSTOMDRAW *draw, const ButtonAppearance *appear
             if (!disabled && appearance->role == PrimaryArrow) {
                 GpPen *ap = NULL;
                 float shift = dipf(2.8f, dpi) * ((float)hoverA / 255.0f);
-                float ax = (float)w - dipf(20.0f, dpi) + shift;
+                float ax = (float)w - dipf(22.0f, dpi) + shift;
                 float ay = (float)h * 0.5f + yOff;
                 float as = dipf(3.8f, dpi);
                 if (GdipCreatePen1(MAKE_ARGB(245, 255, 255, 255), dipf(1.65f, dpi), UnitPixel, &ap) == 0 && ap) {
@@ -708,15 +713,13 @@ static void redraw_focus_margin(HWND control)
 static void draw_parent_focus(HWND parent, HDC dc)
 {
     HWND control = GetFocus();
-    DWORD_PTR data;
     GpGraphics *g = NULL;
     if (!control || GetParent(control) != parent || !focus_visible(control) || high_contrast()) return;
-    if ((GetWindowSubclass(control, button_proc, 0, &data) && ((ButtonAppearance *)data)->role != Choice) ||
-        GetWindowSubclass(control, path_proc, 0, NULL)) {
+    if (GetWindowSubclass(control, path_proc, 0, NULL)) {
         ensure_gdiplus();
         if (GdipCreateFromHDC(dc, &g) == 0 && g) {
             GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
-            draw_focus_ring_aa(g, child_bounds(parent, control), GetDpiForWindow(control), 10.5f);
+            draw_focus_ring_aa(g, child_bounds(parent, control), GetDpiForWindow(control), 10.0f);
             GdipDeleteGraphics(g);
         }
     }
@@ -833,8 +836,7 @@ static LRESULT CALLBACK button_proc(HWND button, UINT message, WPARAM wparam, LP
         }
         return 0;
     } else if (message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_UPDATEUISTATE) {
-        if (appearance->role == Choice) InvalidateRect(button, NULL, FALSE);
-        else redraw_focus_margin(button);
+        InvalidateRect(button, NULL, FALSE);
     } else if (message == WM_NCDESTROY) {
         TOOLINFOW info = tool(button, NULL);
         if (appearance->timerRunning) KillTimer(button, TimerButtonAnim);
@@ -1605,9 +1607,9 @@ static void position_frame(HWND window, FrameAppearance *frame, BOOL maximized)
     for (int id = IDOK; id <= 3; ++id) {
         HWND button = GetDlgItem(window, id);
         if (button) {
-            int bx = (id == IDOK) ? dip(534, dpi) : dip(434, dpi);
-            int bw = (id == IDOK) ? dip(112, dpi) : dip(92, dpi);
-            SetWindowPos(button, NULL, dx / 2 + bx, dy + dip(380, dpi), bw, dip(36, dpi),
+            int bx = (id == IDOK) ? dip(532, dpi) : dip(430, dpi);
+            int bw = (id == IDOK) ? dip(116, dpi) : dip(96, dpi);
+            SetWindowPos(button, NULL, dx / 2 + bx, dy + dip(378, dpi), bw, dip(40, dpi),
                          SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
