@@ -7,6 +7,11 @@ on:
         description: "GitHub Release tag to upload verified macOS & Linux installers into (e.g. v0.1.22)"
         required: true
         type: string
+      target_os:
+        description: "Which OS matrix to run (all, macos, linux)"
+        required: false
+        default: "all"
+        type: string
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
@@ -17,7 +22,8 @@ permissions:
 jobs:
   build-macos:
     name: macOS (arm64 & x64 .dmg)
-    runs-on: macos-14
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_os == 'all' || inputs.target_os == 'macos' }}
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -50,6 +56,7 @@ jobs:
 
   build-linux:
     name: Linux (x86_64 & arm64 .AppImage + .deb)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_os == 'all' || inputs.target_os == 'linux' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
