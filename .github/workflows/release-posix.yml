@@ -23,7 +23,7 @@ jobs:
   build-macos:
     name: macOS (arm64 & x64 .dmg)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target_os == 'all' || inputs.target_os == 'macos' }}
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
