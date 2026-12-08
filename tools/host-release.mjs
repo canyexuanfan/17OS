@@ -1,7 +1,7 @@
 import {createHash,createPrivateKey,createPublicKey,sign} from 'node:crypto'
 import {mkdtemp,open,rename,rmdir,statfs,unlink,writeFile} from 'node:fs/promises'
 import {basename,dirname,resolve} from 'node:path'
-import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,fetchHostReleaseManifest,hostReleaseSource,openHostReleaseInstaller,
+import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,HOST_TARGETS,fetchHostReleaseManifest,hostReleaseSource,openHostReleaseInstaller,
   verifyHostRelease} from '../host/host-updates.mjs'
 import {HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
 import {hashPackageFile,inside,readBounded,unredirectedDirectory,windowsInstallerName} from './package-files.mjs'
@@ -51,13 +51,43 @@ export async function issueHostRelease({directory,sourceBytes,marketBytes,signer
     throw Error('the signer does not match the embedded host release key')
   const schema=source.schema===HOST_SOURCE?HOST_CATALOG:HOST_RELEASE
   const asset={version:candidate.version,...candidate.installer}
+  const validityMs=schema===HOST_CATALOG?365*24*60*60*1000:7*24*60*60*1000
   const release={schema,target:'win32-x64',contract:HOST_CONTRIBUTION,
-    issuedAt:new Date(now).toISOString(),expiresAt:new Date(now+7*24*60*60*1000).toISOString(),
+    issuedAt:new Date(now).toISOString(),expiresAt:new Date(now+validityMs).toISOString(),
     ...(schema===HOST_CATALOG?{releases:[{...asset,url:tag}]}:{repository:source.repository,tag,...asset})}
   const message=Buffer.from(JSON.stringify(release))
   const envelope=Buffer.from(JSON.stringify({schema,keyId:source.keyId,
     payload:message.toString('base64url'),signature:sign(null,message,signer).toString('base64url')})+'\n')
   verifyHostRelease(envelope,source,'0.0.0',now)
+  return envelope
+}
+
+export function issuePortableHostCatalog({target,version,bytes,sha256,url,sourceConfig,marketBytes,signer,now=Date.now()}){
+  if(!HOST_TARGETS.includes(target))throw Error('unsupported host release target: '+target)
+  const source=hostReleaseSource(sourceConfig)
+  if(!source||source.schema!==HOST_SOURCE)throw Error('portable host release source is not configured')
+  if(Object.values(JSON.parse(marketBytes).catalogKeys).includes(sourceConfig.publicKey))
+    throw Error('the market key cannot sign host releases')
+  if(signer.type!=='private'||signer.asymmetricKeyType!=='ed25519'||
+    !createPublicKey(signer).export({format:'der',type:'spki'}).equals(source.publicKey.export({format:'der',type:'spki'})))
+    throw Error('the signer does not match the embedded host release key')
+  const validityMs=365*24*60*60*1000
+  const release={
+    schema:HOST_CATALOG,
+    target,
+    contract:HOST_CONTRIBUTION,
+    issuedAt:new Date(now).toISOString(),
+    expiresAt:new Date(now+validityMs).toISOString(),
+    releases:[{version,bytes,sha256,url}],
+  }
+  const message=Buffer.from(JSON.stringify(release))
+  const envelope=Buffer.from(JSON.stringify({
+    schema:HOST_CATALOG,
+    keyId:source.keyId,
+    payload:message.toString('base64url'),
+    signature:sign(null,message,signer).toString('base64url'),
+  })+'\n')
+  verifyHostRelease(envelope,source,'0.0.0',now,target)
   return envelope
 }
 

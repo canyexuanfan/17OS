@@ -5,6 +5,7 @@ import {registerHooks} from 'node:module'
 import {basename} from 'node:path'
 import test from 'node:test'
 import {initialControlState} from '../host/control-store.mjs'
+import {sanitizeSnapshot} from '../host/renderer/market-panel.mjs'
 
 test('the host opens before unavailable marketplace files and rejects an abandoned startup request',{timeout:5000},async t=>{
   const shown=Promise.withResolvers()
@@ -36,10 +37,12 @@ test('the host opens before unavailable marketplace files and rejects an abandon
   }
   globalThis[stubKey]={
     electron:{
-      app:{isPackaged:false,getPath:()=>process.cwd(),setPath:noOperation,setName:noOperation,
+      app:{isPackaged:false,getPath:()=>process.cwd(),setPath:noOperation,
+        userAgentFallback:'Mozilla/5.0 十七°OS/0.1.17 Chrome/150.0.0.0 Electron/43.2.0',
+        setName(name){this.userAgentFallback=this.userAgentFallback.replace('17OS',name)},
         enableSandbox:noOperation,disableHardwareAcceleration:noOperation,commandLine:{appendSwitch:noOperation},
         requestSingleInstanceLock:()=>true,whenReady:async()=>{},exit:code=>{if(code)shown.reject(Error('host failed to open'))}},
-      BrowserWindow:Window,ipcMain:{handle:(name,perform)=>handlers.set(name,perform)},clipboard:{},utilityProcess:{},
+      BrowserWindow:Window,ipcMain:{handle:(name,perform)=>handlers.set(name,perform)},clipboard:{},dialog:{},utilityProcess:{},
       protocol:{registerSchemesAsPrivileged:noOperation},
       session:{defaultSession:{setPermissionCheckHandler:noOperation,setPermissionRequestHandler:noOperation,on:noOperation,
         protocol:{handle:noOperation},webRequest:{onBeforeRequest:noOperation}}},
@@ -67,7 +70,7 @@ test('the host opens before unavailable marketplace files and rejects an abandon
   const moduleFor=(namespace,names)=>'data:text/javascript,'+encodeURIComponent(
     'export const {'+names+'}=globalThis[Symbol.for("17os.host-bootstrap.test")].'+namespace)
   const modules={
-    electron:moduleFor('electron','app,BrowserWindow,ipcMain,clipboard,protocol,session,utilityProcess'),
+    electron:moduleFor('electron','app,BrowserWindow,ipcMain,clipboard,dialog,protocol,session,utilityProcess'),
     'node:fs/promises':moduleFor('fs','mkdir,realpath,readFile,open'),
     './control-store.mjs':moduleFor('control','ControlStore'),
   }
@@ -76,7 +79,7 @@ test('the host opens before unavailable marketplace files and rejects an abandon
     if(context.parentURL===main&&Object.hasOwn(modules,specifier)){
       const url=modules[specifier]
       if(specifier==='node:fs/promises'){
-        return {url:url+encodeURIComponent(';export {rename,unlink,writeFile} from "node:fs/promises"'),shortCircuit:true}
+        return {url:url+encodeURIComponent(';export {cp,lstat,readdir,rename,statfs,unlink,writeFile} from "node:fs/promises"'),shortCircuit:true}
       }
       return {url,shortCircuit:true}
     }
@@ -85,6 +88,8 @@ test('the host opens before unavailable marketplace files and rejects an abandon
   t.after(()=>{hooks.deregister();delete globalThis[stubKey]})
 
   await import(main)
+  assert.equal(globalThis[stubKey].electron.app.userAgentFallback,'Mozilla/5.0 17OS/0.1.17 Chrome/150.0.0.0 Electron/43.2.0')
+  assert.match(globalThis[stubKey].electron.app.userAgentFallback,/^[\x20-\x7e]+$/)
   const frame=await shown.promise
   assert.deepEqual(reads,[])
   const event={sender:frame.webContents,senderFrame:frame.webContents.mainFrame}
@@ -105,4 +110,32 @@ test('the host opens before unavailable marketplace files and rejects an abandon
   assert.deepEqual(await call('os:dock:contributions'),[])
   await assert.rejects(call('os:market:catalog'))
   assert.deepEqual(reads.sort(),['skin-source.json','source.json'])
+})
+
+test('Route B market snapshot sanitizer bounds untrusted guest state',()=>{
+  assert.equal(sanitizeSnapshot(null),null)
+  assert.equal(sanitizeSnapshot([]),null)
+  const snap=sanitizeSnapshot({
+    marketKind:'skin',
+    pluginTab:'community',
+    skinTab:'mine',
+    tab:'mine',
+    licenseFilter:'open-source',
+    query:'a'.repeat(300),
+    urlDrawerOpen:1,
+    pendingUrl:'https://example.com/'+'x'.repeat(600),
+    selectedDetail:{scope:'official',packageId:'shiqi.skin.warm',extra:'dropped'},
+    historyOpen:true,
+    scrollTop:284.7,
+  })
+  assert.equal(snap.marketKind,'skin')
+  assert.equal(snap.pluginTab,'community')
+  assert.equal(snap.skinTab,'mine')
+  assert.equal(snap.tab,'mine')
+  assert.equal(snap.licenseFilter,'open-source')
+  assert.equal(snap.query.length,120)
+  assert.equal(snap.pendingUrl.length,512)
+  assert.deepEqual(snap.selectedDetail,{scope:'official',packageId:'shiqi.skin.warm'})
+  assert.equal(snap.historyOpen,true)
+  assert.equal(snap.scrollTop,285)
 })

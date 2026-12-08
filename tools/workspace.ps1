@@ -5,7 +5,8 @@ param(
     [string] $ElectronPath,
     [ValidatePattern('(?-i)\A[a-z0-9][a-z0-9-]{0,47}\z')]
     [string] $Profile,
-    [switch] $ShowInactive
+    [switch] $ShowInactive,
+    [switch] $IgnoreMemoryGate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,6 +41,8 @@ if ($Task -ne 'start' -and ($ElectronPath -or $Profile -or $ShowInactive)) {
     throw '-ElectronPath, -Profile and -ShowInactive apply to start'
 }
 
+if ($IgnoreMemoryGate -and $Task -ne 'package') { throw '-IgnoreMemoryGate applies to package' }
+
 $startArguments = @()
 if ($Profile) { $startArguments += "--profile=$Profile" }
 if ($ShowInactive) { $startArguments += '--show-inactive' }
@@ -52,8 +55,10 @@ function Get-ReleaseResources {
         commitFree = ([long]$memory.CommitLimit - [long]$memory.CommittedBytes)
         compilers = @(Get-Process cargo,rustc,cl,link,csc,msbuild,makensis -ErrorAction SilentlyContinue).Count
     }
-    $result.passed = $result.volumeFree -ge 7GB -and $result.physicalFree -ge 512MB -and
-        $result.commitFree -ge 1GB -and $result.compilers -eq 0
+    $result.memoryPassed = $result.physicalFree -ge 512MB -and $result.commitFree -ge 1GB
+    $result.memoryOverride = $IgnoreMemoryGate.IsPresent
+    $result.passed = $result.volumeFree -ge 7GB -and ($result.memoryPassed -or $result.memoryOverride) -and
+        $result.compilers -eq 0
     return $result
 }
 $environmentBefore = @{}

@@ -121,5 +121,7 @@ export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,messa
     }
   }
 
-  return ()=>{if(pending)void bridge.cancel().catch(()=>{})}
+  const cleanup=()=>{if(pending)void bridge.cancel().catch(()=>{})}
+  cleanup.isBusy=()=>Boolean(pending)
+  return cleanup
 }

@@ -21,6 +21,7 @@ const REPARSE_POINT: u32 = 0x400;
 const SHARE_READ: u32 = 1;
 const SHARE_WRITE: u32 = 2;
 const STATE_FILE: &str = "snapshot-v1";
+const STORAGE_PTR_FILE: &str = "storage-root.txt";
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -158,14 +159,36 @@ fn valid_profile(value: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+fn resolve_data_root(local_appdata: &Path) -> io::Result<PathBuf> {
+    let default_root = local_appdata.join("17OS");
+    let pointer = default_root.join(STORAGE_PTR_FILE);
+    match existing(&pointer) {
+        Ok(mut file) => {
+            let mut raw = Vec::new();
+            file.take(1025).read_to_end(&mut raw)?;
+            if raw.len() > 1024 {
+                return Err(invalid("storage root pointer exceeds budget"));
+            }
+            let text = std::str::from_utf8(&raw).map_err(|_| invalid("invalid storage root utf8"))?;
+            let trimmed = text.trim_matches(|c: char| c == '\u{feff}' || c.is_ascii_whitespace());
+            if trimmed.is_empty() {
+                return Ok(default_root);
+            }
+            Ok(PathBuf::from(trimmed))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(default_root),
+        Err(error) => Err(error),
+    }
+}
+
 fn control(action: &str, profile: &str, expected: Option<&str>) -> io::Result<()> {
     if !valid_profile(profile) {
         return Err(invalid("invalid plug-in control profile"));
     }
     let local =
         env::var_os("LOCALAPPDATA").ok_or_else(|| invalid("missing Windows user directory"))?;
-    let root = PathBuf::from(local)
-        .join("17OS")
+    let data_root = resolve_data_root(Path::new(&local))?;
+    let root = data_root
         .join("plugin-control")
         .join(profile);
     let _directory_handles = hold_path(&root, true)?;
@@ -232,6 +255,10 @@ fn launch(args: &[String]) -> io::Result<ExitCode> {
         {
             command.env_remove(name);
         }
+    }
+    if args.is_empty() {
+        command.spawn()?;
+        return Ok(ExitCode::SUCCESS);
     }
     Ok(if command.status()?.success() {
         ExitCode::SUCCESS

@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
   savePluginSettings:(binding,revision,values)=>ipcRenderer.invoke('os:plugin:settings-save',binding,revision,values),
   searchPluginService:(packageId,id,query)=>ipcRenderer.invoke('os:plugin:search',packageId,id,query),
   platformInfo:page=>ipcRenderer.invoke('os:platform:info',page),
+  relocateStorage:mode=>ipcRenderer.invoke('os:storage:relocate',mode),
+  relaunchApp:()=>ipcRenderer.invoke('os:app:relaunch'),
   dockContributions:()=>ipcRenderer.invoke('os:dock:contributions'),
   onDockChanged:notify=>{
     const listener=()=>notify()
@@ -16,6 +18,7 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
     return ()=>ipcRenderer.removeListener('os:dock:changed',listener)
   },
   checkHostUpdate:()=>ipcRenderer.invoke('os:host:check-update'),
+  installHostUpdate:()=>ipcRenderer.invoke('os:host:install-update'),
   marketUi:()=>ipcRenderer.invoke('os:market:ui'),
   closeMarketView:token=>ipcRenderer.invoke('os:market:view-close',token),
   callMarketView:(token,method,args)=>ipcRenderer.invoke('os:market:frame-call',token,method,args),

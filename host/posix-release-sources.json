@@ -1,0 +1,46 @@
+{
+  "darwin-arm64": {
+    "schema": "s17.desktop.host-source/1",
+    "keyId": "17os-host-202612",
+    "publicKey": "koYhh7bM33zk04PyxTW/+yt0POTwqjORsOqbFc9a2ok=",
+    "manifestUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-darwin-arm64.json",
+    "manifestUrls": [
+      "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-darwin-arm64.json",
+      "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/host-darwin-arm64.json",
+      "https://dl.17os.dev/core/host-darwin-arm64.json"
+    ]
+  },
+  "darwin-x64": {
+    "schema": "s17.desktop.host-source/1",
+    "keyId": "17os-host-202612",
+    "publicKey": "koYhh7bM33zk04PyxTW/+yt0POTwqjORsOqbFc9a2ok=",
+    "manifestUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-darwin-x64.json",
+    "manifestUrls": [
+      "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-darwin-x64.json",
+      "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/host-darwin-x64.json",
+      "https://dl.17os.dev/core/host-darwin-x64.json"
+    ]
+  },
+  "linux-x64": {
+    "schema": "s17.desktop.host-source/1",
+    "keyId": "17os-host-202612",
+    "publicKey": "koYhh7bM33zk04PyxTW/+yt0POTwqjORsOqbFc9a2ok=",
+    "manifestUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-linux-x64.json",
+    "manifestUrls": [
+      "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-linux-x64.json",
+      "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/host-linux-x64.json",
+      "https://dl.17os.dev/core/host-linux-x64.json"
+    ]
+  },
+  "linux-arm64": {
+    "schema": "s17.desktop.host-source/1",
+    "keyId": "17os-host-202612",
+    "publicKey": "koYhh7bM33zk04PyxTW/+yt0POTwqjORsOqbFc9a2ok=",
+    "manifestUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-linux-arm64.json",
+    "manifestUrls": [
+      "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-linux-arm64.json",
+      "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/host-linux-arm64.json",
+      "https://dl.17os.dev/core/host-linux-arm64.json"
+    ]
+  }
+}

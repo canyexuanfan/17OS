@@ -13,6 +13,7 @@ SetCompressor zlib
     !define S17_PROGRAM_DIRECTORY "17 OS"
 !endif
 !define ProductDirectory "${S17_PROGRAM_DIRECTORY}"
+!define DataDirectoryName "${S17_PROGRAM_DIRECTORY} Data"
 !define LegacyProductDirectory "17 Desktop"
 !ifndef S17_INSTALLER_FILENAME
     !define S17_INSTALLER_FILENAME "17-OS-${VERSION}-x64-setup.exe"
@@ -42,6 +43,12 @@ Var ShortcutMode
 Var HeadingFont
 Var DirectoryBox
 Var FolderPickerSelection
+Var OldInstDir
+Var OldDataDir
+Var DataDir
+Var DataDirCustom
+Var DataDirectoryBox
+Var DataPickerSelection
 Var DesktopChoice
 Var MenuChoice
 Var LaunchChoice
@@ -90,6 +97,17 @@ Function .onInit
     ${EndIf}
     SetRegView 64
     SetShellVarContext current
+    StrCpy $OldInstDir ""
+    StrCpy $OldDataDir ""
+    StrCpy $DataDir ""
+    StrCpy $DataDirCustom "0"
+!ifndef S17_SETUP_FIXTURE
+    ReadRegStr $1 HKCU "${Registration}" "DataLocation"
+    ${If} $1 != ""
+        StrCpy $OldDataDir $1
+        StrCpy $DataDir $1
+    ${EndIf}
+!endif
 !ifndef S17_SETUP_FIXTURE
     ; NSIS consumes the trailing /D= before .onInit and removes it from $CMDLINE.
     System::Call 'kernel32::GetCommandLineW() w.r0'
@@ -100,10 +118,13 @@ Function .onInit
         SetErrorLevel 10
         Quit
     ${EndIf}
+    ReadRegStr $1 HKCU "${Registration}" "InstallLocation"
+    ${If} $1 != ""
+        StrCpy $OldInstDir $1
+    ${EndIf}
     ${If} $0 == $CMDLINE
-        ReadRegStr $1 HKCU "${Registration}" "InstallLocation"
-        ${If} $1 != ""
-            StrCpy $INSTDIR $1
+        ${If} $OldInstDir != ""
+            StrCpy $INSTDIR $OldInstDir
         ${EndIf}
     ${Else}
         StrLen $1 $CMDLINE
@@ -448,11 +469,83 @@ Function NormalizeDirectory
     ${EndIf}
 FunctionEnd
 
+Function NormalizeDataDirectory
+    normalize_data_trailing:
+    StrLen $0 "$DataDir"
+    ${If} $0 > 3
+        StrCpy $0 "$DataDir" 1 -1
+        ${If} $0 == "\"
+            StrCpy $DataDir "$DataDir" -1
+            Goto normalize_data_trailing
+        ${EndIf}
+    ${EndIf}
+    ${GetFileName} "$DataDir" $0
+    ${If} $0 != "${DataDirectoryName}"
+    ${AndIf} $0 != "17OS"
+        StrCpy $0 "$DataDir" 1 -1
+        ${If} $0 == "\"
+            StrCpy $DataDir "$DataDir${DataDirectoryName}"
+        ${Else}
+            StrCpy $DataDir "$DataDir\${DataDirectoryName}"
+        ${EndIf}
+    ${EndIf}
+    ${If} $DataDir == $INSTDIR
+        ${GetParent} "$INSTDIR" $0
+        StrCpy $0 "$0" 1 -1
+        ${If} $0 == "\"
+            ${GetParent} "$INSTDIR" $0
+            StrCpy $DataDir "$0${DataDirectoryName}"
+        ${Else}
+            ${GetParent} "$INSTDIR" $0
+            StrCpy $DataDir "$0\${DataDirectoryName}"
+        ${EndIf}
+    ${EndIf}
+FunctionEnd
+
+Function SyncDefaultDataDirectory
+    ${If} $DataDir != ""
+        Call NormalizeDataDirectory
+        Return
+    ${EndIf}
+    ${If} $OldDataDir != ""
+        StrCpy $DataDir $OldDataDir
+        Call NormalizeDataDirectory
+        Return
+    ${EndIf}
+    ${If} $INSTDIR != "$LOCALAPPDATA\Programs\${ProductDirectory}"
+        ${GetParent} "$INSTDIR" $2
+        StrCpy $3 "$2" 1 -1
+        ${If} $3 == "\"
+            StrCpy $DataDir "$2${DataDirectoryName}"
+        ${Else}
+            StrCpy $DataDir "$2\${DataDirectoryName}"
+        ${EndIf}
+    ${Else}
+        StrCpy $DataDir "$LOCALAPPDATA\17OS"
+    ${EndIf}
+    Call NormalizeDataDirectory
+FunctionEnd
+
+Function FollowInstallDirectoryForData
+    ${If} $DataDirCustom == "1"
+        Return
+    ${EndIf}
+    ${GetParent} "$INSTDIR" $2
+    StrCpy $3 "$2" 1 -1
+    ${If} $3 == "\"
+        StrCpy $DataDir "$2${DataDirectoryName}"
+    ${Else}
+        StrCpy $DataDir "$2\${DataDirectoryName}"
+    ${EndIf}
+    Call NormalizeDataDirectory
+FunctionEnd
+
 Function ShowDestination
     !insertmacro MUI_HEADER_TEXT "" ""
     Call NormalizeDirectory
+    Call SyncDefaultDataDirectory
     !insertmacro SetStage 2
-    !insertmacro PageButtons "开始安装" 6 "将程序文件独立部署至所选目录" "取消"
+    !insertmacro PageButtons "开始安装" 6 "将程序与数据目录部署至所选位置" "取消"
     !insertmacro HideWizardControl 2
     GetDlgItem $0 $HWNDPARENT 3
     !insertmacro WizardAction $0 430 96
@@ -468,19 +561,35 @@ Function ShowDestination
     Call LayoutWizardPage
     SetCtlColors $WizardPage 13201E FAF9F5
     !insertmacro SetBackdrop $WizardPage 2 "$INSTDIR"
+
     ${NSD_CreateText} 0 0 1 1 "$INSTDIR"
     Pop $DirectoryBox
-    !insertmacro PagePos $DirectoryBox 42 148 446 36
+    !insertmacro PagePos $DirectoryBox 42 132 446 36
     SendMessage $DirectoryBox ${WM_SETFONT} $WizardBodyFont 1
     SetCtlColors $DirectoryBox 13201E F5F5F0
     SendMessage $DirectoryBox ${EM_SETREADONLY} 1 0
     !insertmacro ThemeWizardSurface ThemePath $DirectoryBox
     ${NSD_CreateButton} 0 0 1 1 "浏览更改…"
     Pop $0
-    !insertmacro PagePos $0 494 146 96 40
+    !insertmacro PagePos $0 494 130 96 40
     SendMessage $0 ${WM_SETFONT} $WizardActionFont 1
     ${NSD_OnClick} $0 PickDestination
-    !insertmacro ThemeWizardControl $0 0 "浏览并选择目标磁盘目录（推荐选择固态硬盘分区）"
+    !insertmacro ThemeWizardControl $0 0 "浏览并选择程序本体安装目录（推荐选择固态硬盘分区）"
+
+    ${NSD_CreateText} 0 0 1 1 "$DataDir"
+    Pop $DataDirectoryBox
+    !insertmacro PagePos $DataDirectoryBox 42 242 446 36
+    SendMessage $DataDirectoryBox ${WM_SETFONT} $WizardBodyFont 1
+    SetCtlColors $DataDirectoryBox 13201E F5F5F0
+    SendMessage $DataDirectoryBox ${EM_SETREADONLY} 1 0
+    !insertmacro ThemeWizardSurface ThemePath $DataDirectoryBox
+    ${NSD_CreateButton} 0 0 1 1 "更改数据…"
+    Pop $0
+    !insertmacro PagePos $0 494 240 96 40
+    SendMessage $0 ${WM_SETFONT} $WizardActionFont 1
+    ${NSD_OnClick} $0 PickDataDestination
+    !insertmacro ThemeWizardControl $0 0 "单独指定本地数据、缓存与已安装插件包的保存目录"
+
     nsDialogs::Show
 FunctionEnd
 
@@ -490,14 +599,46 @@ Function PickDestination
     ${If} $0 == ""
         StrCpy $0 $INSTDIR
     ${EndIf}
-    nsDialogs::SelectFolderDialog "选择安装位置" "$0"
+    nsDialogs::SelectFolderDialog "选择程序安装位置" "$0"
     Pop $0
     ${If} $0 != "error"
-        StrCpy $FolderPickerSelection $0
+        StrCpy $2 $INSTDIR
         StrCpy $INSTDIR $0
         Call NormalizeDirectory
+        ${If} $DataDirCustom == "1"
+        ${AndIf} $INSTDIR == $DataDir
+            StrCpy $INSTDIR $2
+            MessageBox MB_OK|MB_ICONEXCLAMATION "程序安装目录不能与已选定的数据存储目录相同，请选择其他目录。"
+            Return
+        ${EndIf}
+        StrCpy $FolderPickerSelection $0
+        Call FollowInstallDirectoryForData
         ${NSD_SetText} $DirectoryBox "$INSTDIR"
+        ${NSD_SetText} $DataDirectoryBox "$DataDir"
         !insertmacro SetBackdrop $WizardPage 2 "$INSTDIR"
+    ${EndIf}
+FunctionEnd
+
+Function PickDataDestination
+    Pop $0
+    StrCpy $0 $DataPickerSelection
+    ${If} $0 == ""
+        StrCpy $0 $DataDir
+    ${EndIf}
+    nsDialogs::SelectFolderDialog "选择数据与插件存储位置" "$0"
+    Pop $0
+    ${If} $0 != "error"
+        StrCpy $2 $DataDir
+        StrCpy $DataDir $0
+        Call NormalizeDataDirectory
+        ${If} $DataDir == $INSTDIR
+            StrCpy $DataDir $2
+            MessageBox MB_OK|MB_ICONEXCLAMATION "数据存储目录不能与程序安装目录相同，请选择其他目录。"
+            Return
+        ${EndIf}
+        StrCpy $DataPickerSelection $0
+        StrCpy $DataDirCustom "1"
+        ${NSD_SetText} $DataDirectoryBox "$DataDir"
     ${EndIf}
 FunctionEnd
 
@@ -557,13 +698,8 @@ Function ShowCompletion
         ${EndIf}
     ${Else}
         !insertmacro SetStage 5
-        !insertmacro SetBackdrop $WizardPage 5 ""
-        !insertmacro PageHeadingAt "安装未完成" 28 18 576 0
         Call DescribeInstallFailure
-        !insertmacro PageCopyAt "$1" 28 56 576 24
-        !insertmacro PageLabelAt "$2" 28 96 576 184 $WizardBodyCjkFont 86392D FAF9F5
-        SetCtlColors $0 86392D FAEDE9
-        !insertmacro ThemeWizardSurface ThemeNotice $0
+        !insertmacro SetBackdrop $WizardPage 5 "$1	$2"
         ${If} $Result == "13"
         ${OrIf} $UncertainInstall == "1"
             !insertmacro PageButtons "关闭" 0 "退出安装向导并保留现场" "关闭"
@@ -762,21 +898,23 @@ Function ReadSilentShortcutOptions
         ${GetParameters} $0
         !insertmacro ReadShortcutOption "/DesktopShortcut=" 1 2
         !insertmacro ReadShortcutOption "/StartMenuShortcut=" 2 1
+        ClearErrors
+        ${GetOptions} "$0" "/DataDir=" $1
+        ${IfNot} ${Errors}
+        ${AndIf} $1 != ""
+            StrCpy $DataDir $1
+            StrCpy $DataDirCustom "1"
+            Call NormalizeDataDirectory
+        ${EndIf}
     ${EndIf}
 FunctionEnd
 
 Section
     Call NormalizeDirectory
-!ifndef S17_SETUP_FIXTURE
-    ReadRegStr $0 HKCU "${Registration}" "InstallLocation"
-    ${If} $0 != ""
-    ${AndIf} $0 != $INSTDIR
-        StrCpy $Detail "请在已安装的位置升级：$\r$\n$0"
-        StrCpy $Result 10
-        Goto install_result
-    ${EndIf}
+    Call SyncDefaultDataDirectory
     StrCpy $ShortcutMode "initial"
-    ${If} $0 == $INSTDIR
+!ifndef S17_SETUP_FIXTURE
+    ${If} $OldInstDir != ""
         StrCpy $ShortcutMode "upgrade"
     ${EndIf}
 !endif
@@ -792,14 +930,16 @@ Section
                 Goto install_result
             ${EndIf}
 !ifndef S17_SETUP_FIXTURE
-            ReadRegStr $0 HKCU "${Registration}" "InstallLocation"
-            ${If} $0 == ""
-            ${OrIf} $0 != $INSTDIR
+            ${If} $OldInstDir == ""
+            ${OrIf} $OldInstDir != $INSTDIR
                 StrCpy $Result 10
                 StrCpy $Detail "只能在登记的 17 OS 安装目录恢复前版。"
                 Goto install_result
             ${EndIf}
 !endif
+            nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" stop-owned "$INSTDIR"'
+            Pop $0
+            Pop $1
             nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" restore-previous "$INSTDIR"'
             Pop $Result
             Pop $Detail
@@ -816,6 +956,19 @@ Section
             Goto install_result
         ${EndIf}
     ${EndIf}
+    !insertmacro WizardInstallStep "正在检查并平滑关闭运行中的旧版实例…"
+!ifndef S17_SETUP_FIXTURE
+    ${If} $OldInstDir != ""
+    ${AndIf} $OldInstDir != $INSTDIR
+        nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" stop-owned "$OldInstDir"'
+        Pop $0
+        Pop $1
+    ${EndIf}
+!endif
+    nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" stop-owned "$INSTDIR"'
+    Pop $0
+    Pop $1
+    !insertmacro WizardInstallStep "正在核验目标安装环境…"
     nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" check "$INSTDIR"'
     !insertmacro ReadInstallResult
 !ifndef S17_SETUP_FIXTURE
@@ -857,11 +1010,27 @@ Section
     nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" install "$INSTDIR" "$Stage"'
     !insertmacro ReadInstallResult
 !ifndef S17_SETUP_FIXTURE
+    ${If} $OldInstDir != ""
+    ${AndIf} $OldInstDir != $INSTDIR
+        nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" shortcut-remove "$OldInstDir"'
+        Pop $0
+        Pop $1
+        nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" uninstall "$OldInstDir"'
+        Pop $0
+        Pop $1
+    ${EndIf}
+    ${If} $OldDataDir != ""
+        nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" write-storage-root "$INSTDIR" "$LOCALAPPDATA\17OS\storage-root.txt" "$DataDir" "$OldDataDir"'
+    ${Else}
+        nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" write-storage-root "$INSTDIR" "$LOCALAPPDATA\17OS\storage-root.txt" "$DataDir"'
+    ${EndIf}
+    !insertmacro ReadInstallResult
     ClearErrors
     WriteRegStr HKCU "${Registration}" "DisplayName" "${ProductName}"
     WriteRegStr HKCU "${Registration}" "Publisher" "${ProductName}"
     WriteRegStr HKCU "${Registration}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKCU "${Registration}" "InstallLocation" "$INSTDIR"
+    WriteRegStr HKCU "${Registration}" "DataLocation" "$DataDir"
     WriteRegStr HKCU "${Registration}" "DisplayIcon" "$INSTDIR\17OS.exe,0"
     WriteRegStr HKCU "${Registration}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${Registration}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'

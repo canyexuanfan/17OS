@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {generateKeyPairSync,sign} from 'node:crypto'
 import test from 'node:test'
-import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,admitHostUpdatePolicy,checkHostRelease,hostReleaseSource,verifyHostRelease}
+import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,hostReleaseSource,verifyHostRelease}
   from '../host/host-updates.mjs'
 import {HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
 import {lazyOfficialPluginSources} from '../host/official-plugin-sources.mjs'
@@ -84,4 +84,61 @@ test('optional catalog settings have independent trust and reject malformed or o
   const conflicting=Buffer.from(JSON.stringify({schema:HOST_SOURCE,keyId:'desktop',publicKey:key,
     manifestUrl:'https://updates.example.com/host.json'}))
   assert.deepEqual(admitHostUpdatePolicy(conflicting,catalogKeys),{source:null,invalid:true})
+})
+
+test('dual-source manifestUrls fails over from GitHub to official website backup mirror',async()=>{
+  const pair=generateKeyPairSync('ed25519')
+  const key=pair.publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64')
+  const trust=hostReleaseSource({
+    schema:HOST_SOURCE,
+    keyId:'17os-host-202612',
+    publicKey:key,
+    manifestUrl:'https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-win32-x64.json',
+    manifestUrls:[
+      'https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-win32-x64.json',
+      'https://dl.17os.dev/core/host-win32-x64.json',
+    ],
+  })
+  const catalog={schema:HOST_CATALOG,contract:HOST_CONTRIBUTION,target:'win32-x64',
+    issuedAt:'2026-12-09T00:00:00Z',expiresAt:'2027-12-09T00:00:00Z',
+    releases:[{version:'0.1.20',bytes:1024,sha256:'b'.repeat(64),url:'https://dl.17os.dev/core/0.1.20/17-OS-0.1.20-x64-setup.exe'}]}
+  const payload=Buffer.from(JSON.stringify(catalog))
+  const envelope=Buffer.from(JSON.stringify({schema:HOST_CATALOG,keyId:'17os-host-202612',
+    payload:payload.toString('base64url'),signature:sign(null,payload,pair.privateKey).toString('base64url')}))
+  const tried=[]
+  const fetcher=async url=>{
+    tried.push(url)
+    if(url.includes('raw.githubusercontent.com'))return new Response('unavailable',{status:503})
+    return new Response(envelope,{status:200})
+  }
+  const bytes=await fetchHostReleaseManifest(trust,fetcher)
+  assert.equal(tried.length,2)
+  assert.equal(verifyHostRelease(bytes,trust,'0.1.19',Date.parse('2026-12-10T00:00:00Z')).version,'0.1.20')
+})
+
+test('macOS and Linux host catalogs bind exact target platform-arch and reject cross-OS manifests',()=>{
+  const pair=generateKeyPairSync('ed25519')
+  const key=pair.publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64')
+  const trust=hostReleaseSource({
+    schema:HOST_SOURCE,
+    keyId:'17os-host-202612',
+    publicKey:key,
+    manifestUrl:'https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-darwin-arm64.json',
+  })
+  const now=Date.parse('2026-12-10T00:00:00Z')
+  for(const [target,url] of [
+    ['darwin-arm64','https://github.com/canyexuanfan/17OS/releases/download/v0.1.22/17-OS-0.1.22-arm64.dmg'],
+    ['darwin-x64','https://github.com/canyexuanfan/17OS/releases/download/v0.1.22/17-OS-0.1.22-x64.dmg'],
+    ['linux-x64','https://github.com/canyexuanfan/17OS/releases/download/v0.1.22/17-OS-0.1.22-x86_64.AppImage'],
+    ['linux-arm64','https://github.com/canyexuanfan/17OS/releases/download/v0.1.22/17-OS-0.1.22-arm64.AppImage'],
+  ]){
+    const catalog={schema:HOST_CATALOG,contract:HOST_CONTRIBUTION,target,
+      issuedAt:'2026-12-09T00:00:00Z',expiresAt:'2027-12-09T00:00:00Z',
+      releases:[{version:'0.1.22',bytes:90000000,sha256:'c'.repeat(64),url}]}
+    const payload=Buffer.from(JSON.stringify(catalog))
+    const envelope=Buffer.from(JSON.stringify({schema:HOST_CATALOG,keyId:'17os-host-202612',
+      payload:payload.toString('base64url'),signature:sign(null,payload,pair.privateKey).toString('base64url')}))
+    assert.equal(verifyHostRelease(envelope,trust,'0.1.21',now,target).version,'0.1.22')
+    assert.throws(()=>verifyHostRelease(envelope,trust,'0.1.21',now,'win32-x64'),/incompatible/)
+  }
 })

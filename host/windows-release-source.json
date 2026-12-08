@@ -1,1 +1,11 @@
-null
+{
+  "schema": "s17.desktop.host-source/1",
+  "keyId": "17os-host-202612",
+  "publicKey": "koYhh7bM33zk04PyxTW/+yt0POTwqjORsOqbFc9a2ok=",
+  "manifestUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-win32-x64.json",
+  "manifestUrls": [
+    "https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-win32-x64.json",
+    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/host-win32-x64.json",
+    "https://dl.17os.dev/core/host-win32-x64.json"
+  ]
+}

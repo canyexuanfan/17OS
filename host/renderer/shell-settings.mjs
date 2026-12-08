@@ -275,15 +275,70 @@ function platformInspection(page,content,{bridge,el,button,message}){
 
         const pathBox=el('div',undefined,'storage-path-box')
         pathBox.append(el('code',result.directory))
+        const pathActions=el('div',undefined,'storage-path-actions')
         const copyBtn=button('复制路径',async()=>{
           try{
             await bridge.copyText(result.directory)
             copyBtn.textContent='已复制'
             setTimeout(()=>{if(copyBtn.isConnected)copyBtn.textContent='复制路径'},1400)
           }catch{}
-        })
-        pathBox.append(copyBtn)
-        card.append(pathBox)
+        },'复制当前本地数据保存目录路径')
+        pathActions.append(copyBtn)
+
+        const migrateBanner=el('div',undefined,'storage-migrate-banner')
+        migrateBanner.hidden=true
+
+        const runRelocate=async(mode,triggerBtn)=>{
+          if(!bridge.relocateStorage)return
+          triggerBtn.disabled=true
+          status.setAttribute('role','status')
+          status.textContent=mode==='default'?'正在迁移回默认用户目录…':'请选择目标磁盘目录并等待数据迁移完成…'
+          try{
+            const res=await bridge.relocateStorage(mode)
+            if(!content.isConnected)return
+            if(res?.status==='cancelled'){
+              status.textContent=''
+              return
+            }
+            if(res?.status==='unchanged'){
+              status.textContent='所选目录已是当前使用的数据存储目录。'
+              return
+            }
+            if(res?.status==='migrated'){
+              status.textContent=''
+              migrateBanner.hidden=false
+              migrateBanner.replaceChildren()
+              const infoCol=el('div',undefined,'storage-migrate-text')
+              infoCol.append(
+                el('strong','数据与已安装插件已安全复制至新目录'),
+                el('span',`新位置：${res.targetDirectory}（重启十七°OS 后正式切换至新磁盘）`),
+              )
+              const restartBtn=button('立即重启生效',()=>{
+                restartBtn.disabled=true
+                void bridge.relaunchApp?.()
+              },'立即重启十七°OS 并启用新的数据存储目录')
+              restartBtn.className='btn-accent-solid'
+              migrateBanner.append(infoCol,restartBtn)
+            }
+          }catch(err){
+            if(!content.isConnected)return
+            status.setAttribute('role','alert')
+            status.textContent=String(err?.message||err||'迁移存储目录失败').replace(/^Error:\s*/,'').replace(/^.*?:\s*(?=请选择|数据存储|所选目录|目标磁盘|仅正式)/,'')
+          }finally{
+            triggerBtn.disabled=false
+          }
+        }
+
+        if(result.canRelocate&&bridge.relocateStorage){
+          const changeBtn=button('更改位置…',()=>void runRelocate('pick',changeBtn),'选择 D/E/F 等其他磁盘分区并自动迁移本地数据与插件包')
+          pathActions.append(changeBtn)
+          if(result.isCustomLocation){
+            const resetLocBtn=button('恢复默认',()=>void runRelocate('default',resetLocBtn),'将数据存储位置迁回系统默认 AppData 目录')
+            pathActions.append(resetLocBtn)
+          }
+        }
+        pathBox.append(pathActions)
+        card.append(pathBox,migrateBanner)
         bodyWrap.append(metrics,card)
       }else{
         const metrics=el('div',undefined,'bento-metrics')

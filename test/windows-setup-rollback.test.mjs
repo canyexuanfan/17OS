@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {execFile} from 'node:child_process'
+import {execFile,spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {mkdir,mkdtemp,readFile,realpath,rm,writeFile} from 'node:fs/promises'
 import {dirname,join,resolve} from 'node:path'
@@ -97,6 +97,46 @@ test('Windows transaction retains one intact program and restores it without cha
         shortcutProbe,resolve('packaging','windows','DesktopSetupShortcuts.cs')],options)
       await exec(shortcutExe,[join(work,'shortcut-app'),join(work,'desk'),join(work,'menu'),
         resolve('host','assets','desktop-mark.ico')],options)
+
+      // Verify write-storage-root writes UTF-8 pointer without BOM, records previous root, and rejects overlapping program/data roots.
+      const ptr=join(work,'localappdata','17OS','storage-root.txt')
+      const prevPtr=join(work,'localappdata','17OS','storage-prev-root.txt')
+      const validData=join(work,'17 OS Data')
+      const nextData=join(work,'17 OS Data 2')
+      await run('write-storage-root',ptr,validData)
+      assert.equal(await readFile(ptr,'utf8'),validData+'\n')
+      await run('write-storage-root',ptr,nextData,validData)
+      assert.equal(await readFile(ptr,'utf8'),nextData+'\n')
+      assert.equal(await readFile(prevPtr,'utf8'),validData+'\n')
+      await assert.rejects(run('write-storage-root',ptr,root),error=>error.code===10)
+      await assert.rejects(run('write-storage-root',ptr,join(root,'subdata')),error=>error.code===10)
+      assert.equal(await readFile(ptr,'utf8'),nextData+'\n')
+
+      // Verify stop-owned terminates a live running 17OS.exe inside root so in-place upgrade succeeds while app was running.
+      const dummySrc=join(work,'Dummy17OS.cs'), dummyBuilt=join(work,'Dummy17OS.exe')
+      await writeFile(dummySrc,'using System.Threading; internal static class P { static void Main() { Thread.Sleep(30000); } }')
+      await exec(join(framework,'csc.exe'),['/nologo','/noconfig','/warnaserror','/platform:x64','/optimize+','/out:'+dummyBuilt,dummySrc],options)
+      const dummyBytes=await readFile(dummyBuilt)
+      const stageRunning=join(work,'stage-0.1.19')
+      await mkdir(stageRunning)
+      await writeFile(join(stageRunning,'17OS.exe'),dummyBytes)
+      await writeFile(join(stageRunning,'Uninstall.exe'),'uninstall fixture')
+      await writeFile(join(stageRunning,'desktop-install.tsv'),
+        'shiqi-desktop-install-v1\t0.1.19\n'+hash(dummyBytes)+'\t'+dummyBytes.length+'\t17OS.exe\n')
+      await run('install',stageRunning)
+      const liveChild=spawn(active,[],{cwd:root,windowsHide:true,stdio:'ignore'})
+      try{
+        await new Promise(r=>setTimeout(r,250))
+        await assert.rejects(run('check'),error=>error.code===11)
+        await run('stop-owned')
+        await run('check')
+        await install('0.1.20')
+        assert.equal(await readFile(active,'utf8'),'0.1.20')
+        assert.equal(await readFile(data,'utf8'),'settings and plugin fixture')
+      }finally{
+        try{liveChild.kill()}catch{}
+      }
+      await run('uninstall')
     }finally{
       assert.equal(await realpath(work),work)
       assert.equal(dirname(work),tmp)

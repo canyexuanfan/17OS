@@ -177,6 +177,8 @@ typedef struct {
     HWND tooltip;
     WCHAR diskInfo[96];
     BOOL diskPlenty;
+    WCHAR failTitle[160];
+    WCHAR failDetail[768];
 } PageAppearance;
 
 typedef struct {
@@ -893,6 +895,23 @@ BOOL WINAPI ThemeControl(HWND button, UINT role, LPCWSTR tooltipText)
 /* ============================================================================
    Studio Island Page Backdrop & Micro-Animations (Pages 1..4)
    ============================================================================ */
+static int notice_lines(HDC dc, WCHAR *text, RECT bounds, int lineHeight, BOOL measure);
+
+static void parse_fail_meta(LPCWSTR metaText, WCHAR *outTitle, int titleCap, WCHAR *outDetail, int detailCap)
+{
+    int i = 0, ti = 0;
+    outTitle[0] = 0;
+    outDetail[0] = 0;
+    if (!metaText) return;
+    while (metaText[i] && metaText[i] != L'\t') {
+        if (ti < titleCap - 1) outTitle[ti++] = metaText[i];
+        i++;
+    }
+    outTitle[ti] = 0;
+    if (metaText[i] == L'\t') i++;
+    lstrcpynW(outDetail, metaText + i, detailCap);
+}
+
 static void compute_disk_space_label(LPCWSTR instDir, WCHAR *outBuf, int outLen, BOOL *plenty)
 {
     WCHAR root[8] = {0};
@@ -1055,72 +1074,77 @@ static void paint_page_backdrop(HWND page, HDC targetDc, const PageAppearance *p
                 }
             }
         } else if (pa->kind == PageDestination) {
-            /* Elevated Destination Card + Bottom Reassurance Capsule */
-            aa_round_box(g, dipf(26.0f, dpi), dipf(96.0f, dpi) + rise,
-                         dipf(580.0f, dpi), dipf(132.0f, dpi), dipf(12.0f, dpi),
+            /* Dual Elevated Cards: 1. Program Install Directory  2. Data & Plugin Storage Directory */
+            aa_round_box(g, dipf(26.0f, dpi), dipf(84.0f, dpi) + rise,
+                         dipf(580.0f, dpi), dipf(100.0f, dpi), dipf(12.0f, dpi),
                          COLORREF_TO_ARGB(fadeA, colRaised), 0,
                          COLORREF_TO_ARGB(fadeA, colEdge), dipf(1.0f, dpi));
-            aa_round_box(g, dipf(42.0f, dpi), dipf(112.0f, dpi) + rise,
-                         dipf(26.0f, dpi), dipf(26.0f, dpi), dipf(7.0f, dpi),
+            aa_round_box(g, dipf(42.0f, dpi), dipf(97.0f, dpi) + rise,
+                         dipf(24.0f, dpi), dipf(24.0f, dpi), dipf(7.0f, dpi),
                          COLORREF_TO_ARGB(fadeA, colWash), 0, 0, 0.0f);
-            aa_folder_icon(g, dipf(55.0f, dpi), dipf(125.0f, dpi) + rise, dipf(0.95f, dpi),
+            aa_folder_icon(g, dipf(54.0f, dpi), dipf(109.0f, dpi) + rise, dipf(0.90f, dpi),
                            COLORREF_TO_ARGB(fadeA, colAccent));
 
             if (pa->diskInfo[0]) {
                 COLORREF pillBg = pa->diskPlenty ? colWash : colDangerBg;
                 COLORREF pillBorder = pa->diskPlenty ? colAccent : colDangerInk;
-                aa_round_box(g, dipf(364.0f, dpi), dipf(113.0f, dpi) + rise,
+                aa_round_box(g, dipf(364.0f, dpi), dipf(97.0f, dpi) + rise,
                              dipf(224.0f, dpi), dipf(24.0f, dpi), dipf(12.0f, dpi),
                              COLORREF_TO_ARGB(fadeA, pillBg), 0,
                              COLORREF_TO_ARGB(70, pillBorder), dipf(1.0f, dpi));
             }
 
-            aa_round_box(g, dipf(26.0f, dpi), dipf(242.0f, dpi) + rise * 1.2f,
-                         dipf(580.0f, dpi), dipf(46.0f, dpi), dipf(10.0f, dpi),
-                         MAKE_ARGB(fadeA, 239, 244, 241), 0,
-                         COLORREF_TO_ARGB(fadeA, colEdgeSoft), dipf(1.0f, dpi));
+            aa_round_box(g, dipf(26.0f, dpi), dipf(194.0f, dpi) + rise * 1.15f,
+                         dipf(580.0f, dpi), dipf(100.0f, dpi), dipf(12.0f, dpi),
+                         COLORREF_TO_ARGB(fadeA, colRaised), 0,
+                         COLORREF_TO_ARGB(fadeA, colEdge), dipf(1.0f, dpi));
+            aa_round_box(g, dipf(42.0f, dpi), dipf(207.0f, dpi) + rise * 1.15f,
+                         dipf(24.0f, dpi), dipf(24.0f, dpi), dipf(7.0f, dpi),
+                         COLORREF_TO_ARGB(fadeA, colWash), 0, 0, 0.0f);
+            aa_feature_icon(g, 2, dipf(54.0f, dpi), dipf(219.0f, dpi) + rise * 1.15f, dipf(0.88f, dpi),
+                            COLORREF_TO_ARGB(fadeA, colAccent));
+            aa_round_box(g, dipf(382.0f, dpi), dipf(207.0f, dpi) + rise * 1.15f,
+                         dipf(206.0f, dpi), dipf(24.0f, dpi), dipf(12.0f, dpi),
+                         COLORREF_TO_ARGB(fadeA, colWash), 0,
+                         COLORREF_TO_ARGB(70, colAccent), dipf(1.0f, dpi));
 
             GdipDeleteGraphics(g);
             g = NULL;
 
             SetBkMode(memDc, TRANSPARENT);
             if (pa->headingFont) {
-                RECT hRc = {dip(28, dpi), (int)(dipf(18.0f, dpi) + rise * 0.5f),
-                            dip(604, dpi), (int)(dipf(52.0f, dpi) + rise * 0.5f)};
+                RECT hRc = {dip(28, dpi), (int)(dipf(15.0f, dpi) + rise * 0.5f),
+                            dip(604, dpi), (int)(dipf(47.0f, dpi) + rise * 0.5f)};
                 SelectObject(memDc, pa->headingFont);
                 SetTextColor(memDc, blend_rgb(colPaper, colInk, fadeA));
-                DrawTextW(memDc, L"选择安装位置", -1, &hRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                DrawTextW(memDc, L"选择安装与数据存储位置", -1, &hRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             }
             if (pa->subtitleFont) {
-                RECT sRc = {dip(28, dpi), (int)(dipf(56.0f, dpi) + rise * 0.7f),
-                            dip(606, dpi), (int)(dipf(82.0f, dpi) + rise * 0.7f)};
+                RECT sRc = {dip(28, dpi), (int)(dipf(50.0f, dpi) + rise * 0.7f),
+                            dip(606, dpi), (int)(dipf(74.0f, dpi) + rise * 0.7f)};
                 SelectObject(memDc, pa->subtitleFont);
                 SetTextColor(memDc, blend_rgb(colPaper, colInkSoft, fadeA));
-                DrawTextW(memDc, L"实际部署路径已自动包含 17 OS 独立子文件夹，不会污染所选磁盘分区根目录。", -1, &sRc,
+                DrawTextW(memDc, L"安装至非系统盘时，插件与本地数据默认自动存放在同盘独立目录，不占用 C 盘空间。", -1, &sRc,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             }
             if (pa->cardTitleFont) {
-                RECT lbl = {dip(76, dpi), (int)(dipf(112.0f, dpi) + rise), dip(356, dpi), (int)(dipf(138.0f, dpi) + rise)};
+                RECT lbl1 = {dip(74, dpi), (int)(dipf(96.0f, dpi) + rise), dip(356, dpi), (int)(dipf(122.0f, dpi) + rise)};
+                RECT lbl2 = {dip(74, dpi), (int)(dipf(206.0f, dpi) + rise * 1.15f), dip(376, dpi), (int)(dipf(232.0f, dpi) + rise * 1.15f)};
                 SelectObject(memDc, pa->cardTitleFont);
                 SetTextColor(memDc, colInk);
-                DrawTextW(memDc, L"目标安装目录", -1, &lbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                DrawTextW(memDc, L"程序安装目录（约 380 MB）", -1, &lbl1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                DrawTextW(memDc, L"数据与插件存储目录", -1, &lbl2, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             }
-            if (pa->diskInfo[0] && pa->badgeFont) {
-                RECT drc = {dip(368, dpi), (int)(dipf(113.0f, dpi) + rise), dip(584, dpi), (int)(dipf(137.0f, dpi) + rise)};
+            if (pa->badgeFont) {
+                RECT drc2 = {dip(386, dpi), (int)(dipf(207.0f, dpi) + rise * 1.15f), dip(584, dpi), (int)(dipf(231.0f, dpi) + rise * 1.15f)};
                 SelectObject(memDc, pa->badgeFont);
-                SetTextColor(memDc, pa->diskPlenty ? colAccent : colDangerInk);
-                DrawTextW(memDc, pa->diskInfo, -1, &drc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            }
-            if (pa->cardBodyFont) {
-                RECT hint1 = {dip(44, dpi), (int)(dipf(196.0f, dpi) + rise), dip(588, dpi), (int)(dipf(218.0f, dpi) + rise)};
-                RECT hint2 = {dip(44, dpi), (int)(dipf(242.0f, dpi) + rise * 1.2f), dip(588, dpi), (int)(dipf(288.0f, dpi) + rise * 1.2f)};
-                SelectObject(memDc, pa->cardBodyFont);
-                SetTextColor(memDc, colMuted);
-                DrawTextW(memDc, L"预计占用约 380 MB · 推荐安装至本地 NVMe / SSD 固态硬盘分区（如 D: / E: / F:）", -1, &hint1,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-                SetTextColor(memDc, colInkSoft);
-                DrawTextW(memDc, L"账户级独立部署，无需管理员提权；同目录升级将自动保留上一可用版本与个人配置。", -1, &hint2,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                if (pa->diskInfo[0]) {
+                    RECT drc = {dip(368, dpi), (int)(dipf(97.0f, dpi) + rise), dip(584, dpi), (int)(dipf(121.0f, dpi) + rise)};
+                    SetTextColor(memDc, pa->diskPlenty ? colAccent : colDangerInk);
+                    DrawTextW(memDc, pa->diskInfo, -1, &drc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                }
+                SetTextColor(memDc, colAccent);
+                DrawTextW(memDc, L"独立目录 · 升级与卸载不删数据", -1, &drc2, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             }
         } else if (pa->kind == PageInstalling) {
             /* Elevated Progress Card + 3-Phase Timeline */
@@ -1195,6 +1219,50 @@ static void paint_page_backdrop(HWND page, HDC targetDc, const PageAppearance *p
                 DrawTextW(memDc, L"核心工作台已部署就绪。确认下方快捷入口后点击「完成」即可开始使用。", -1, &sRc,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
             }
+        } else if (pa->kind == PageCompleteFail) {
+            /* Coral Alert Circle + Exclamation Mark + Elevated Error Notice Card */
+            float cx = dipf(44.0f, dpi);
+            float cy = dipf(37.0f, dpi);
+            GpPen *exPen = NULL;
+            aa_circle(g, cx, cy, dipf(16.0f, dpi), COLORREF_TO_ARGB(255, colDangerInk), 0, 0.0f);
+            if (GdipCreatePen1(MAKE_ARGB(255, 255, 255, 255), dipf(2.3f, dpi), UnitPixel, &exPen) == 0 && exPen) {
+                GdipSetPenStartCap(exPen, LineCapRound);
+                GdipSetPenEndCap(exPen, LineCapRound);
+                GdipDrawLine(g, exPen, cx, cy - dipf(6.2f, dpi), cx, cy + dipf(1.4f, dpi));
+                GdipDeletePen(exPen);
+            }
+            aa_circle(g, cx, cy + dipf(6.0f, dpi), dipf(1.45f, dpi), MAKE_ARGB(255, 255, 255, 255), 0, 0.0f);
+            aa_round_box(g, dipf(26.0f, dpi), dipf(94.0f, dpi) + rise,
+                         dipf(580.0f, dpi), dipf(168.0f, dpi), dipf(12.0f, dpi),
+                         COLORREF_TO_ARGB(255, colDangerBg), 0,
+                         MAKE_ARGB(150, 214, 158, 145), dipf(1.0f, dpi));
+            GdipDeleteGraphics(g);
+            g = NULL;
+
+            SetBkMode(memDc, TRANSPARENT);
+            if (pa->headingFont) {
+                RECT hRc = {dip(70, dpi), (int)(dipf(20.0f, dpi) + rise * 0.4f),
+                            dip(604, dpi), (int)(dipf(54.0f, dpi) + rise * 0.4f)};
+                SelectObject(memDc, pa->headingFont);
+                SetTextColor(memDc, colInk);
+                DrawTextW(memDc, L"安装未完成", -1, &hRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            }
+            if (pa->subtitleFont && pa->failTitle[0]) {
+                RECT sRc = {dip(28, dpi), (int)(dipf(58.0f, dpi) + rise * 0.6f),
+                            dip(604, dpi), (int)(dipf(84.0f, dpi) + rise * 0.6f)};
+                SelectObject(memDc, pa->subtitleFont);
+                SetTextColor(memDc, colInkSoft);
+                DrawTextW(memDc, pa->failTitle, -1, &sRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            }
+            if (pa->subtitleFont && pa->failDetail[0]) {
+                WCHAR detailBuf[768];
+                RECT dRc = {dip(44, dpi), (int)(dipf(110.0f, dpi) + rise),
+                            dip(588, dpi), (int)(dipf(248.0f, dpi) + rise)};
+                lstrcpynW(detailBuf, pa->failDetail, ARRAYSIZE(detailBuf));
+                SelectObject(memDc, pa->subtitleFont);
+                SetTextColor(memDc, colDangerInk);
+                notice_lines(memDc, detailBuf, dRc, dip(22, dpi), FALSE);
+            }
         }
 
         if (g) GdipDeleteGraphics(g);
@@ -1258,7 +1326,7 @@ static LRESULT CALLBACK page_backdrop_proc(HWND page, UINT message, WPARAM wpara
             BOOL needMore = FALSE;
             if (pa->enterStep < 14) {
                 pa->enterStep++;
-                InvalidateRect(page, NULL, TRUE);
+                RedrawWindow(page, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
                 needMore = (pa->enterStep < 14);
             } else if (pa->kind == PageWelcome && pa->activeWindow && animations_enabled()) {
                 RECT orbRc = {dip(16, pa->dpi), dip(10, pa->dpi), dip(110, pa->dpi), dip(104, pa->dpi)};
@@ -1301,6 +1369,8 @@ BOOL WINAPI SetPageBackdrop(HWND page, int pageKind, LPCWSTR metaText)
         pa->kind = pageKind;
         if (pageKind == PageDestination && metaText) {
             compute_disk_space_label(metaText, pa->diskInfo, ARRAYSIZE(pa->diskInfo), &pa->diskPlenty);
+        } else if (pageKind == PageCompleteFail) {
+            parse_fail_meta(metaText, pa->failTitle, ARRAYSIZE(pa->failTitle), pa->failDetail, ARRAYSIZE(pa->failDetail));
         }
         InvalidateRect(page, NULL, TRUE);
         return TRUE;
@@ -1318,6 +1388,8 @@ BOOL WINAPI SetPageBackdrop(HWND page, int pageKind, LPCWSTR metaText)
     }
     if (pageKind == PageDestination && metaText) {
         compute_disk_space_label(metaText, pa->diskInfo, ARRAYSIZE(pa->diskInfo), &pa->diskPlenty);
+    } else if (pageKind == PageCompleteFail) {
+        parse_fail_meta(metaText, pa->failTitle, ARRAYSIZE(pa->failTitle), pa->failDetail, ARRAYSIZE(pa->failDetail));
     }
     pa->headingFont = CreateFontW(-dip(22, dpi), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                   OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
@@ -1974,7 +2046,7 @@ static LRESULT CALLBACK path_proc(HWND path, UINT message, WPARAM wparam, LPARAM
 #pragma comment(linker, "/EXPORT:ThemePath=_ThemePath@4")
 BOOL WINAPI ThemePath(HWND path)
 {
-    static WCHAR tooltipText[] = L"实际安装路径（点击右侧「浏览更改…」可切换到 D: / E: 等固态分区）";
+    static WCHAR tooltipText[] = L"当前选定目录路径（点击右侧按钮可自由更改至任意磁盘分区）";
     DWORD_PTR tooltip;
     UINT dpi = GetDpiForWindow(path);
     if (GetWindowThreadProcessId(path, NULL) != GetCurrentThreadId()) return FALSE;
@@ -2478,18 +2550,32 @@ static LRESULT CALLBACK wizard_text_proc(HWND label, UINT message, WPARAM wparam
     return DefSubclassProc(label, message, wparam, lparam);
 }
 
+static void strip_transparent_exstyle(HWND hwnd)
+{
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_TRANSPARENT) {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~(LONG_PTR)WS_EX_TRANSPARENT);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    InvalidateRect(hwnd, NULL, TRUE);
+}
+
 #pragma comment(linker, "/EXPORT:ThemeHeading=_ThemeHeading@8")
 BOOL WINAPI ThemeHeading(HWND heading, HFONT latin)
 {
     if (GetWindowThreadProcessId(heading, NULL) != GetCurrentThreadId()) return FALSE;
-    return SetWindowSubclass(heading, wizard_text_proc, 1, (DWORD_PTR)latin);
+    if (!SetWindowSubclass(heading, wizard_text_proc, 1, (DWORD_PTR)latin)) return FALSE;
+    strip_transparent_exstyle(heading);
+    return TRUE;
 }
 
 #pragma comment(linker, "/EXPORT:ThemeBody=_ThemeBody@8")
 BOOL WINAPI ThemeBody(HWND label, HFONT chinese)
 {
     if (!chinese || GetWindowThreadProcessId(label, NULL) != GetCurrentThreadId()) return FALSE;
-    return SetWindowSubclass(label, wizard_text_proc, 0, (DWORD_PTR)chinese);
+    if (!SetWindowSubclass(label, wizard_text_proc, 0, (DWORD_PTR)chinese)) return FALSE;
+    strip_transparent_exstyle(label);
+    return TRUE;
 }
 
 static int notice_content(HWND notice, HDC dc, UINT dpi, BOOL measure)
@@ -2569,6 +2655,7 @@ BOOL WINAPI ThemeNotice(HWND notice)
     UINT dpi = GetDpiForWindow(notice);
     if (GetWindowThreadProcessId(notice, NULL) != GetCurrentThreadId()) return FALSE;
     if (!SetWindowSubclass(notice, notice_proc, 0, dpi)) return FALSE;
+    strip_transparent_exstyle(notice);
     GetClientRect(notice, &bounds);
     dc = GetDC(notice);
     if (dc) {

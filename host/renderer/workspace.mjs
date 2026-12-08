@@ -17,10 +17,15 @@ import {mountMarketUpdate} from './about-market-update.mjs'
 const bridge=window.shiqiOS
 const area=document.querySelector('main')
 const SVG_NS='http://www.w3.org/2000/svg'
+const WARM_KEEPALIVE_MS=20_000
 let navigation=0
 let surface
 let closeSettingsMarket
 let activeSettings='general'
+
+// Route B: Lightweight dehydrated snapshots (< 2 KB) + single-slot 20s warm cache
+const viewSnapshots=new Map()
+const liveSlots=new Map()
 
 const NAV_ICONS={
   general:['M4 6h16M4 12h16M4 18h10'],
@@ -59,14 +64,88 @@ function message(text,alert=false){
   node.setAttribute('role',alert?'alert':'status')
   return node
 }
-function show(title,content){
+function buildViewHeader(title){
   const bar=el('div',undefined,'view-header')
   const left=el('div',undefined,'view-header-title-wrap')
   left.append(el('h1',title))
   const backBtn=button('返回工作台',()=>move(),'返回工作台 · Esc')
   backBtn.className='view-back-btn'
   bar.append(left,backBtn)
-  area.replaceChildren(bar,content)
+  return bar
+}
+
+function syncRailRunningIndicators(){
+  const marketRail=document.querySelector('[data-market-rail="1"]')
+  if(marketRail){
+    if(liveSlots.get('market')?.isBusy?.())marketRail.dataset.running='true'
+    else delete marketRail.dataset.running
+  }
+  const settingsRail=document.querySelector('#settings')
+  if(settingsRail){
+    if(liveSlots.get('settings')?.isBusy?.())settingsRail.dataset.running='true'
+    else delete settingsRail.dataset.running
+  }
+}
+
+function scheduleWarmRelease(slot){
+  if(slot.warmTimer){
+    clearTimeout(slot.warmTimer)
+    slot.warmTimer=0
+  }
+  slot.warmTimer=setTimeout(()=>{
+    slot.warmTimer=0
+    if(surface===slot.id)return
+    if(slot.isBusy()){
+      syncRailRunningIndicators()
+      scheduleWarmRelease(slot)
+      return
+    }
+    slot.release()
+  },WARM_KEEPALIVE_MS)
+}
+
+function parkSlotsForTransition(prevView,nextView){
+  if(prevView==='settings'&&liveSlots.has('settings')){
+    viewSnapshots.set('settings',{
+      page:activeSettings,
+      scrollTop:Math.max(0,Math.round(area.scrollTop||0)),
+    })
+  }
+  for(const [id,slot] of [...liveSlots]){
+    if(id===nextView){
+      if(slot.warmTimer){clearTimeout(slot.warmTimer);slot.warmTimer=0}
+      continue
+    }
+    slot.container.hidden=true
+    if(id===prevView){
+      scheduleWarmRelease(slot)
+    }else if(!slot.isBusy()){
+      // Single-slot warm cache: evict older idle parked views immediately to keep memory minimal
+      slot.release()
+    }else{
+      scheduleWarmRelease(slot)
+    }
+  }
+  // Remove any non-slot transient elements left inside <main>
+  for(const child of [...area.children]){
+    if(!child.classList.contains('warm-surface-slot')&&!child.classList.contains('workspace-dock')){
+      child.remove()
+    }
+  }
+  syncRailRunningIndicators()
+}
+
+function show(title,content){
+  const wrap=el('section',undefined,'warm-surface-slot')
+  wrap.append(buildViewHeader(title),content)
+  for(const child of [...area.children]){
+    if(!child.classList.contains('warm-surface-slot')||!child.hidden){
+      if(!liveSlots.values().some?.(s=>s.container===child)&&![...liveSlots.values()].some(s=>s.container===child)){
+        child.remove()
+      }
+    }
+  }
+  area.append(wrap)
 }
 
 let marketController
@@ -90,8 +169,14 @@ const dock=createWorkspaceDock({
   openMarket:()=>move('market'),
   toggleMarket:()=>move(surface==='market'?undefined:'market'),
   isMarketActive:()=>surface==='market',
-  onMarketChanged:active=>platform.setMarketActive(Boolean(active)),
-  onSettingsChanged:()=>{if(surface==='settings')showSettings(activeSettings)},
+  onMarketChanged:active=>{
+    platform.setMarketActive(Boolean(active))
+    syncRailRunningIndicators()
+  },
+  onSettingsChanged:()=>{
+    if(surface==='settings')showSettings(activeSettings)
+    else if(liveSlots.has('settings')&&!liveSlots.get('settings').isBusy())liveSlots.get('settings').release()
+  },
   onActionsChanged:actions=>platform.setPluginActions(actions),
   onComposerChanged:mountLandingComposer,
   runAction:runPluginAction,
@@ -102,12 +187,20 @@ const dock=createWorkspaceDock({
 const appearanceApi=Object.freeze({
   activeSkinPackageId,
   activeSkinRef,
-  selectActiveSkin:(target,live)=>selectActiveSkin(target,bridge,live),
+  selectActiveSkin:async(target,live)=>{
+    const res=await selectActiveSkin(target,bridge,live)
+    marketController?.syncAppearance?.()
+    return res
+  },
   syncVerifiedAppearance:()=>syncVerifiedAppearance(bridge),
   verifiedSkinsSnapshot,
   getColorMode:()=>shellSettingsValues()['ui.colorMode'],
   isHighContrast:()=>Boolean(shellSettingsValues()['ui.highContrast']),
-  setColorMode:mode=>setSkinColorMode(mode),
+  setColorMode:mode=>{
+    const ok=setSkinColorMode(mode)
+    marketController?.syncAppearance?.()
+    return ok
+  },
 })
 
 async function computeAuthorProjectedPackageId(publisher,signingKey,packageId){
@@ -138,14 +231,34 @@ async function openInstalledPlugin({scope,packageId,publisher,signingKey},live=(
   return false
 }
 
+if(/mac/i.test(navigator.platform??'')){
+  document.documentElement.dataset.platform='darwin'
+  const searchKbd=document.querySelector('#top-search kbd')
+  if(searchKbd)searchKbd.textContent='⌘ K'
+  const topSearch=document.querySelector('#top-search')
+  if(topSearch)topSearch.title='全局命令与搜索 · ⌘ K'
+  const railToggle=document.querySelector('#rail-toggle')
+  if(railToggle)railToggle.title='展开左侧导航 · ⌘ B'
+  const railSearch=document.querySelector('#rail-search')
+  if(railSearch)railSearch.dataset.tip='命令面板 · ⌘ K'
+  const railSettings=document.querySelector('#settings')
+  if(railSettings)railSettings.dataset.tip='设置 · ⌘ ,'
+}
 refreshSavedAppearance(bridge)
-bridge?.onDockChanged?.(()=>refreshSavedAppearance(bridge))
+bridge?.onDockChanged?.(()=>{
+  refreshSavedAppearance(bridge)
+  setTimeout(()=>marketController?.syncAppearance?.(),80)
+})
 bridge?.onMarketViewChanged?.(available=>{
+  const warmMarket=liveSlots.get('market')
+  if(warmMarket)warmMarket.release()
+  if(!available){
+    viewSnapshots.delete('market')
+    if(surface==='market')move()
+    return
+  }
   if(surface!=='market')return
-  if(!available){move();return}
   navigation++
-  marketController?.dispose()
-  marketController=undefined
   const content=el('div',undefined,'content')
   content.append(message('市场版本已更新。重新进入后即可使用。'),
     button('重新进入市场',()=>move('market'),'打开已安装的新版本'))
@@ -184,54 +297,142 @@ async function runPluginAction(binding,mounted=()=>true){
     }else if(action.kind==='notice')platform.record(action.text)
   }catch{if(expected===navigation&&mounted())platform.record('该插件已停用或卸载，暂时无法执行此操作。')}
 }
-function move(view,routeArg=false){
-  const generation=++navigation
-  surface=view
-  closeSettingsMarket=undefined
-  if(view)dock.setVisible(false)
-  marketController?.dispose()
-  marketController=undefined
-  platform.select(view)
-  void bridge.cancel().catch(()=>{})
-  if(view==='market'){
-    const isActiveView=()=>surface==='market'&&navigation===generation
-    const initialRoute=routeArg===true?{kind:'plugin',tab:'community',drawer:true}:(routeArg||null)
-    const loading=el('div',undefined,'content')
-    loading.append(message('正在核验并加载独立插件市场…'))
-    show('插件市场',loading)
-    void (async()=>{
-      try{
-        const [{createMarketFrame},ui]=await Promise.all([import('./market-panel.mjs'),bridge.marketUi()])
-        if(!isActiveView()){
-          if(ui)void bridge.closeMarketView(ui.token).catch(()=>{})
-          return
-        }
-        if(!ui){
+
+let hostUpdateBusy=false
+function ensureSettingsSlot(){
+  let slot=liveSlots.get('settings')
+  if(slot)return slot
+  const container=el('section',undefined,'warm-surface-slot is-settings-slot')
+  slot={
+    id:'settings',
+    container,
+    warmTimer:0,
+    isBusy:()=>Boolean(hostUpdateBusy||closeSettingsMarket?.isBusy?.()),
+    release(){
+      if(slot.warmTimer){clearTimeout(slot.warmTimer);slot.warmTimer=0}
+      closeSettingsMarket?.()
+      closeSettingsMarket=undefined
+      container.remove()
+      liveSlots.delete('settings')
+      syncRailRunningIndicators()
+    },
+  }
+  liveSlots.set('settings',slot)
+  area.append(container)
+  return slot
+}
+
+function mountMarketSlot(generation,initialRoute){
+  const existing=liveSlots.get('market')
+  if(existing){
+    existing.container.hidden=false
+    area.scrollTop=0
+    marketController?.syncAppearance?.()
+    if(initialRoute)marketController?.navigateRoute?.(initialRoute)
+    return
+  }
+
+  const container=el('section',undefined,'warm-surface-slot is-market-slot')
+  const loading=el('div',undefined,'content')
+  loading.append(message('正在核验并加载独立插件市场…'))
+  container.append(buildViewHeader('插件市场'),loading)
+  let opening=true
+  const slot={
+    id:'market',
+    container,
+    warmTimer:0,
+    isBusy:()=>Boolean(marketController?.isBusy?.()),
+    release(){
+      if(slot.warmTimer){clearTimeout(slot.warmTimer);slot.warmTimer=0}
+      opening=false
+      const finalSnap=marketController?.getSnapshot?.()
+      if(finalSnap)viewSnapshots.set('market',finalSnap)
+      marketController?.dispose()
+      marketController=undefined
+      container.remove()
+      liveSlots.delete('market')
+      syncRailRunningIndicators()
+    },
+  }
+  liveSlots.set('market',slot)
+  area.append(container)
+  area.scrollTop=0
+
+  const savedState=initialRoute?null:(viewSnapshots.get('market')??null)
+  void (async()=>{
+    try{
+      const [{createMarketFrame},ui]=await Promise.all([import('./market-panel.mjs'),bridge.marketUi()])
+      if(!opening||liveSlots.get('market')!==slot){
+        if(ui)void bridge.closeMarketView(ui.token).catch(()=>{})
+        return
+      }
+      opening=false
+      if(!ui){
+        slot.release()
+        if(surface==='market'&&navigation===generation){
           surface='settings'
           platform.select('settings')
           showSettings('about')
-          return
         }
-        marketController=createMarketFrame({ui,bridge,initialRoute,appearance:appearanceApi,openInstalledPlugin,
-          record:platform.record,leave:()=>move()})
-        show('插件市场',marketController.frame)
-      }catch{
-        if(isActiveView()){
-          loading.replaceChildren(
-            message('暂时无法加载独立插件市场组件。',true),
-            button('前往关于页检查市场安装',()=>{move('settings');showSettings('about')},'打开关于和更新检查插件市场'),
-          )
-        }
+        return
       }
-    })()
+      marketController=createMarketFrame({
+        ui,
+        bridge,
+        initialRoute,
+        initialState:savedState,
+        appearance:appearanceApi,
+        openInstalledPlugin,
+        record:platform.record,
+        leave:()=>move(),
+        onStateChange:({snapshot})=>{
+          if(snapshot)viewSnapshots.set('market',snapshot)
+          syncRailRunningIndicators()
+        },
+      })
+      container.replaceChildren(buildViewHeader('插件市场'),marketController.frame)
+      syncRailRunningIndicators()
+    }catch{
+      opening=false
+      if(liveSlots.get('market')===slot){
+        loading.replaceChildren(
+          message('暂时无法加载独立插件市场组件。',true),
+          button('前往关于页检查市场安装',()=>{slot.release();move('settings');showSettings('about')},'打开关于和更新检查插件市场'),
+        )
+      }
+    }
+  })()
+}
+
+function move(view,routeArg=false){
+  const prevView=surface
+  const generation=++navigation
+  surface=view
+  if(view)dock.setVisible(false)
+  parkSlotsForTransition(prevView,view)
+  platform.select(view)
+
+  if(view==='market'){
+    const initialRoute=routeArg===true?{kind:'plugin',tab:'community',drawer:true}:(routeArg||null)
+    mountMarketSlot(generation,initialRoute)
   }else if(view==='settings'){
-    showSettings('general')
+    const existing=liveSlots.get('settings')
+    if(existing&&existing.container.childElementCount>0){
+      existing.container.hidden=false
+      const savedScroll=viewSnapshots.get('settings')?.scrollTop??0
+      area.scrollTop=savedScroll
+    }else{
+      const saved=viewSnapshots.get('settings')
+      showSettings(saved?.page??activeSettings,{restoreScrollTop:saved?.scrollTop??0})
+    }
   }else if(view){
+    area.scrollTop=0
     platform.render(view)
   }else{
-    area.replaceChildren()
+    area.scrollTop=0
     dock.setVisible(true)
   }
+  syncRailRunningIndicators()
 }
 
 window.addEventListener('keydown',event=>{
@@ -252,15 +453,19 @@ function aboutVersionRow(label,version){
   return {row,line,versionCell}
 }
 
-function showSettings(page){
+function showSettings(page,opts={}){
   closeSettingsMarket?.()
   closeSettingsMarket=undefined
+  const slot=ensureSettingsSlot()
+  slot.container.hidden=surface!=='settings'
   const frame=el('div',undefined,'settings-layout')
   const nav=el('nav',undefined,'setting-nav')
   const pluginPages=dock.settings()
   const pages=[...coreSettingsPages,['about','关于和更新'],...pluginPages.map(view=>[view.panelId,view.title])]
   if(!pages.some(([id])=>id===page))page='general'
   activeSettings=page
+  const scrollTarget=Number.isFinite(opts.restoreScrollTop)?opts.restoreScrollTop:0
+  viewSnapshots.set('settings',{page:activeSettings,scrollTop:scrollTarget})
   nav.setAttribute('aria-label','设置页面')
   nav.append(el('div','系统设置','setting-nav-group-label'))
   for(const [id,label] of pages){
@@ -291,8 +496,9 @@ function showSettings(page){
     }
     else mountAboutSettings(content)
   }
-  show('设置',frame)
-  nav.querySelector('[aria-current]')?.focus()
+  slot.container.replaceChildren(buildViewHeader('设置'),frame)
+  area.scrollTop=scrollTarget
+  if(!scrollTarget)nav.querySelector('[aria-current]')?.focus()
 }
 
 function mountAboutSettings(content){
@@ -325,29 +531,63 @@ function mountAboutSettings(content){
     const host=aboutVersionRow('当前系统版本',snapshot.version)
     const market=aboutVersionRow('插件市场版本',snapshot.marketVersion??'未安装')
     const updateMessage=message('')
-    let downloadLink
+    let actionGroup
     const check=button('检查系统更新',async()=>{
       check.disabled=true
-      downloadLink?.remove()
-      downloadLink=undefined
+      actionGroup?.remove()
+      actionGroup=undefined
       updateMessage.textContent='正在检查更新…'
       try{
         const result=await bridge.checkHostUpdate()
-        updateMessage.textContent=result.status==='available'?'发现新版本 '+result.version
+        updateMessage.textContent=result.status==='available'?'发现新版本 v'+result.version+'（已通过 Ed25519 签名目录核验）'
           :result.status==='current'?'当前已是最新版本。'
           :result.status==='invalid-configuration'?'更新地址配置有误。':'当前版本暂未配置在线更新地址。'
         if(content.isConnected&&result.status==='available'){
-          downloadLink=button('复制下载地址',async()=>{
+          actionGroup=el('div',undefined,'about-version-actions')
+          if(snapshot.packaged&&bridge.installHostUpdate){
+            const installBtn=button('下载并立即更新',async()=>{
+              if(hostUpdateBusy)return
+              hostUpdateBusy=true
+              syncRailRunningIndicators()
+              installBtn.disabled=true
+              check.disabled=true
+              updateMessage.textContent=`正在下载并核验 v${result.version} 安装包（SHA-256），完成后将自动关闭旧版并启动更新向导…`
+              try{
+                const res=await bridge.installHostUpdate()
+                if(!content.isConnected)return
+                if(res?.status==='launching'){
+                  updateMessage.textContent=`v${result.version} 校验通过，正在启动更新并平滑退出当前程序…`
+                }else if(res?.status==='mounted'){
+                  updateMessage.textContent=`v${result.version} 校验通过，已在系统中打开安装包（${res.fileName}），完成覆盖即可。`
+                }else{
+                  updateMessage.textContent='当前已是最新版本。'
+                }
+              }catch(err){
+                if(content.isConnected){
+                  updateMessage.textContent=String(err?.message||err||'下载系统更新失败，请稍后重试。').replace(/^Error:\s*/,'')
+                  installBtn.disabled=false
+                  check.disabled=false
+                }
+              }finally{
+                hostUpdateBusy=false
+                syncRailRunningIndicators()
+              }
+            },'下载经 Ed25519 与 SHA-256 校验的新版安装包，并自动平滑关闭当前程序完成覆盖更新')
+            installBtn.className='btn-accent-solid'
+            actionGroup.append(installBtn)
+          }
+          const downloadLink=button('复制下载地址',async()=>{
             try{
               await bridge.copyText(result.url)
               updateMessage.textContent='已复制 '+result.version+' 安装包的下载地址。'
             }catch{updateMessage.textContent='暂时无法复制下载地址。'}
           },'复制新版本安装包下载地址')
-          host.line.append(downloadLink)
+          actionGroup.append(downloadLink)
+          host.line.append(actionGroup)
         }
       }catch{updateMessage.textContent='检查更新失败，请稍后重试。'}
-      finally{check.disabled=false}
-    },'检查是否有新的签名安装包')
+      finally{if(!hostUpdateBusy)check.disabled=false}
+    },'从 GitHub 与官网双源检查是否有新的签名核心安装包')
     host.line.append(check)
     host.row.append(updateMessage)
     closeSettingsMarket=mountMarketUpdate(market,{

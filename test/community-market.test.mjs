@@ -590,9 +590,11 @@ test('DeepSeek Harness v1 is isolated as browse-only data and private network ta
   await assert.rejects(market.commit('fake-ticket'),/confirmation expired/)
   assert.throws(()=>projectDeepSeekIndex({...index,format:2}),/不支持/)
   assert.equal(communityUrl('https://127.0.0.1/latest.json'),undefined)
+  assert.equal(communityUrl('https://198.18.0.38/latest.json'),undefined)
   assert.equal(communityUrl('https://name.local/latest.json'),undefined)
   assert.equal(publicCommunityAddress('192.168.1.1'),false)
   assert.equal(publicCommunityAddress('::ffff:127.0.0.1'),false)
+  assert.equal(publicCommunityAddress('198.18.0.38'),true)
   assert.equal(publicCommunityAddress('1.1.1.1'),true)
 })
 

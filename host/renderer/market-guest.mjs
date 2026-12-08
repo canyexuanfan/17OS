@@ -1,6 +1,6 @@
 // Runs inside the opaque market frame. The initial MessagePort comes only from the shell.
 const pending=new Map()
-let port,nextId=0,appearanceState={skins:[]}
+let port,nextId=0,appearanceState={skins:[]},activeController=null
 
 function request(method,...args){
   if(pending.size>=16)return Promise.reject(Error('market request limit reached'))
@@ -59,6 +59,15 @@ function accept(event){
   port=event.ports[0]
   updateAppearance(event.data.appearance)
   port.onmessage=({data})=>{
+    if(data?.kind==='market-appearance'){
+      updateAppearance(data.appearance)
+      return
+    }
+    if(data?.kind==='market-navigate'){
+      if(data.appearance)updateAppearance(data.appearance)
+      activeController?.navigateRoute?.(data.route||{})
+      return
+    }
     const response=pending.get(data?.id)
     if(!response)return
     pending.delete(data.id)
@@ -75,7 +84,7 @@ function accept(event){
 }
 window.addEventListener('message',accept)
 
-async function mount({version,initialRoute}){
+async function mount({version,initialRoute,initialState}){
   const {createMarketController}=await import('/market-view.mjs')
   const area=document.querySelector('#market-root')
   const show=(_title,content)=>area.replaceChildren(content)
@@ -96,7 +105,12 @@ async function mount({version,initialRoute}){
     marketVersion:version,
     appearance,
     openInstalledPlugin:target=>request('open-plugin',target),
+    initialState:initialRoute?null:(initialState||null),
+    onStateChange:payload=>{
+      try{port?.postMessage({kind:'market-state',snapshot:payload?.snapshot,busy:Boolean(payload?.busy)})}catch{}
+    },
   })
+  activeController=controller
   if(initialRoute)controller.navigateRoute?.(initialRoute)
   window.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.isComposing||event.defaultPrevented)return

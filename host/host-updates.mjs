@@ -9,6 +9,7 @@ import {parseCatalogUtcTime} from '../plugins/marketplace/market-catalog-time.mj
 export const HOST_RELEASE='s17.desktop.host-release/1'
 export const HOST_SOURCE='s17.desktop.host-source/1'
 export const HOST_CATALOG='s17.desktop.host-catalog/1'
+export const HOST_TARGETS=Object.freeze(['win32-x64','darwin-arm64','darwin-x64','linux-x64','linux-arm64'])
 const repository=/^[A-Za-z0-9_-]{1,70}\/[A-Za-z0-9_.-]{1,70}$/
 const reference=/^[A-Za-z0-9_.-]{1,100}$/
 const version=/^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})$/
@@ -26,19 +27,31 @@ export function hostReleaseSource(value){
   if(!value||!match(reference,value.keyId)||
     typeof value.publicKey!=='string'||!/^[A-Za-z0-9+/]{43}=$/.test(value.publicKey))
     throw Error('invalid host release trust')
-  let manifestUrl
-  if(keys(value,'keyId,manifestUrl,publicKey,schema')&&value.schema===HOST_SOURCE)
+  let manifestUrl,manifestUrls
+  if(value.schema===HOST_SOURCE&&(keys(value,'keyId,manifestUrl,publicKey,schema')||
+    keys(value,'keyId,manifestUrl,manifestUrls,publicKey,schema'))){
     manifestUrl=releaseUrl(value.manifestUrl)
-  else if(keys(value,'branch,keyId,publicKey,repository')&&match(repository,value.repository)&&
+    if(Object.hasOwn(value,'manifestUrls')){
+      if(!Array.isArray(value.manifestUrls)||value.manifestUrls.length<1||value.manifestUrls.length>6)
+        throw Error('invalid host release trust')
+      const parsed=value.manifestUrls.map(releaseUrl)
+      if(parsed.some(u=>!u))throw Error('invalid host release trust')
+      manifestUrls=Object.freeze([...new Set([manifestUrl,...parsed].filter(Boolean))])
+    }else if(manifestUrl){
+      manifestUrls=Object.freeze([manifestUrl])
+    }
+  }else if(keys(value,'branch,keyId,publicKey,repository')&&match(repository,value.repository)&&
     match(reference,value.branch)&&!['.','..'].includes(value.branch)&&
-    !value.repository.split('/').some(part=>['.','..'].includes(part)))
+    !value.repository.split('/').some(part=>['.','..'].includes(part))){
     manifestUrl='https://raw.githubusercontent.com/'+value.repository+'/'+value.branch+'/host-win32-x64.json'
-  if(!manifestUrl)throw Error('invalid host release trust')
+    manifestUrls=Object.freeze([manifestUrl])
+  }
+  if(!manifestUrl||!manifestUrls?.length)throw Error('invalid host release trust')
   const raw=Buffer.from(value.publicKey,'base64')
   if(raw.length!==32||raw.toString('base64')!==value.publicKey)throw Error('invalid host release key')
   return Object.freeze({...value,publicKey:createPublicKey({format:'der',type:'spki',
     key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),raw])}),
-    manifestUrl})
+    manifestUrl,manifestUrls})
 }
 
 export function admitHostUpdatePolicy(bytes,marketKeys){
@@ -52,8 +65,8 @@ export function admitHostUpdatePolicy(bytes,marketKeys){
   }
 }
 
-export function verifyHostRelease(envelope,source,current,now=Date.now()){
-  if(!source||!Buffer.isBuffer(envelope)||envelope.length>16384||!validVersion(current))
+export function verifyHostRelease(envelope,source,current,now=Date.now(),expectedTarget='win32-x64'){
+  if(!source||!Buffer.isBuffer(envelope)||envelope.length>16384||!validVersion(current)||!HOST_TARGETS.includes(expectedTarget))
     throw Error('invalid host update input')
   const item=JSON.parse(envelope.toString('utf8'))
   const schema=source.schema===HOST_SOURCE?HOST_CATALOG:HOST_RELEASE
@@ -63,10 +76,11 @@ export function verifyHostRelease(envelope,source,current,now=Date.now()){
   if(payload.toString('base64url')!==item.payload||signature.toString('base64url')!==item.signature||
     signature.length!==64||!verify(null,payload,source.publicKey,signature))throw Error('host release signature rejected')
   const signed=JSON.parse(payload.toString('utf8'))
-  if(signed?.schema!==schema||signed.target!=='win32-x64'||signed.contract!==HOST_CONTRIBUTION)
+  if(signed?.schema!==schema||signed.target!==expectedTarget||signed.contract!==HOST_CONTRIBUTION)
     throw Error('incompatible host release')
   const issued=parseCatalogUtcTime(signed.issuedAt),expires=parseCatalogUtcTime(signed.expiresAt)
-  if(issued===undefined||expires===undefined||now<issued||now>=expires||expires-issued>30*24*60*60*1000)
+  const maxValidity=schema===HOST_CATALOG?732*24*60*60*1000:30*24*60*60*1000
+  if(issued===undefined||expires===undefined||now<issued||now>=expires||expires-issued>maxValidity)
     throw Error('host release expired or not yet valid')
   if(schema===HOST_CATALOG)return selectCatalogRelease(signed,current)
   if(!keys(signed,'bytes,contract,expiresAt,issuedAt,repository,schema,sha256,tag,target,version')||
@@ -92,9 +106,19 @@ function selectCatalogRelease(catalog,current){
   return newest
 }
 
-export function fetchHostReleaseManifest(source,fetcher){
+export async function fetchHostReleaseManifest(source,fetcher){
   const receive=source.schema===HOST_SOURCE?downloadHttpsBounded:download
-  return receive(source.manifestUrl,16384,AbortSignal.timeout(10000),fetcher)
+  const urls=source.manifestUrls??[source.manifestUrl]
+  const perAttemptMs=urls.length===1?10000:6000
+  let lastError
+  for(const url of urls){
+    try{
+      return await receive(url,16384,AbortSignal.timeout(perAttemptMs),fetcher)
+    }catch(error){
+      lastError=error
+    }
+  }
+  throw lastError??Error('host release source unavailable')
 }
 
 export function openHostReleaseInstaller(source,url,signal,fetcher){
@@ -102,7 +126,7 @@ export function openHostReleaseInstaller(source,url,signal,fetcher){
   return open(url,signal,fetcher)
 }
 
-export async function checkHostRelease(source,current,fetcher){
+export async function checkHostRelease(source,current,fetcher,expectedTarget='win32-x64'){
   if(!source)return {status:'unconfigured'}
-  return verifyHostRelease(await fetchHostReleaseManifest(source,fetcher),source,current)
+  return verifyHostRelease(await fetchHostReleaseManifest(source,fetcher),source,current,Date.now(),expectedTarget)
 }

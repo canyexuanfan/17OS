@@ -32,6 +32,19 @@
   --shadow-float: 0 24px 60px -16px rgba(19, 32, 30, 0.2), 0 4px 16px -4px rgba(19, 32, 30, 0.08);
 }
 
+:root[data-shell-scheme="dark"] {
+  color-scheme: dark;
+  --amber-bg: color-mix(in srgb, #f59e0b 16%, var(--raised));
+  --amber-edge: color-mix(in srgb, #f59e0b 45%, var(--line));
+  --amber-ink: color-mix(in srgb, #fcd34d 72%, var(--ink));
+  --danger-bg: color-mix(in srgb, #ef4444 16%, var(--raised));
+  --danger-edge: color-mix(in srgb, #ef4444 45%, var(--line));
+  --danger-ink: color-mix(in srgb, #fca5a5 76%, var(--ink));
+  --shadow-island: 0 12px 32px -12px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --shadow-card: 0 6px 18px -6px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-float: 0 26px 64px -16px rgba(0, 0, 0, 0.62), 0 6px 20px -4px rgba(0, 0, 0, 0.38);
+}
+
 *,
 *::before,
 *::after {
@@ -74,10 +87,14 @@ header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 max(10px, calc(100vw - env(titlebar-area-width, 100vw) + 10px)) 0 7px;
+  padding: 0 max(10px, calc(100vw - env(titlebar-area-width, 100vw) + 10px)) 0 max(7px, calc(env(titlebar-area-x, 0px) + 7px));
   background: transparent;
   -webkit-app-region: drag;
   z-index: 20;
+}
+
+:root[data-platform="darwin"] header {
+  padding-left: 78px;
 }
 
 header img {
@@ -283,10 +300,22 @@ main {
   user-select: text;
 }
 
-main:has(> .market-frame) {
+main:has(> .market-frame:not([hidden]), > .warm-surface-slot.is-market-slot:not([hidden])) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.warm-surface-slot[hidden] {
+  display: none !important;
+}
+
+.warm-surface-slot.is-market-slot {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
 }
 
 .market-frame {
@@ -297,7 +326,7 @@ main:has(> .market-frame) {
   border: 0;
 }
 
-main:empty {
+main:not(:has(> :not([hidden]))) {
   pointer-events: none;
 }
 
@@ -316,7 +345,7 @@ main:empty {
   container: landing / inline-size;
 }
 
-.center:has(main > *) .zero-stage {
+.center:has(main > :not([hidden])) .zero-stage {
   display: none;
 }
 
@@ -696,7 +725,7 @@ dd {
 .command-item.is-selected .command-item-icon {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
 }
 
 .command-item-icon svg {

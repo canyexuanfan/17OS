@@ -194,12 +194,13 @@ export async function verifyInstallerSources(stage, sources) {
   }
 }
 
-export async function buildWindowsLauncherResource({ stage, iconBytes, version }) {
+export async function buildWindowsProcessResource({ stage, iconBytes, version, filename }) {
   desktopPackageVersion(version)
-  if (!inside(temporaryRoot, stage)) throw new Error('Launcher resource requires a managed temporary directory')
+  if (filename !== '17OS.exe' && filename !== '17OSRuntime.exe') throw new Error('Unexpected Windows process name')
+  if (!inside(temporaryRoot, stage)) throw new Error('Windows process resources need a managed temporary directory')
   await unredirectedDirectory(stage)
   if (!Buffer.isBuffer(iconBytes) || iconBytes.length < 64 || iconBytes.length > installerSourceLimit) {
-    throw new Error('Invalid Windows launcher icon bytes')
+    throw new Error('Invalid Windows process icon bytes')
   }
   const run = (file, args, timeout) => execute(file, args, {
     cwd: stage, windowsHide: true, timeout, maxBuffer: 262144,
@@ -217,14 +218,15 @@ export async function buildWindowsLauncherResource({ stage, iconBytes, version }
       break
     }
   }
-  if (!rcPath) throw new Error('Windows SDK x64 rc.exe is required to embed launcher icon resources')
+  if (!rcPath) throw new Error('Windows SDK x64 rc.exe is required for process resources')
   const [major, minor, patch] = version.split('.').map(Number)
-  const iconFile = resolve(stage, 'launcher-mark.ico')
-  const rcFile = resolve(stage, 'launcher.rc')
-  const resFile = resolve(stage, 'launcher.res')
+  const stem = basename(filename, '.exe')
+  const iconFile = resolve(stage, stem + '.ico')
+  const rcFile = resolve(stage, stem + '.rc')
+  const resFile = resolve(stage, stem + '.res')
   await writeFile(iconFile, iconBytes, { flag: 'wx' })
   const rcSource = '\uFEFF' + [
-    '1 ICON "launcher-mark.ico"',
+    '1 ICON "' + basename(iconFile) + '"',
     '1 VERSIONINFO',
     `FILEVERSION ${major},${minor},${patch},0`,
     `PRODUCTVERSION ${major},${minor},${patch},0`,
@@ -241,8 +243,8 @@ export async function buildWindowsLauncherResource({ stage, iconBytes, version }
     '      VALUE "CompanyName", "十七°OS\\0"',
     '      VALUE "FileDescription", "十七°OS\\0"',
     `      VALUE "FileVersion", "${version}\\0"`,
-    '      VALUE "InternalName", "17OS.exe\\0"',
-    '      VALUE "OriginalFilename", "17OS.exe\\0"',
+    '      VALUE "InternalName", "' + filename + '\\0"',
+    '      VALUE "OriginalFilename", "' + filename + '\\0"',
     '      VALUE "ProductName", "十七°OS\\0"',
     `      VALUE "ProductVersion", "${version}\\0"`,
     '    END',
@@ -257,8 +259,29 @@ export async function buildWindowsLauncherResource({ stage, iconBytes, version }
   await writeFile(rcFile, Buffer.from(rcSource, 'utf16le'), { flag: 'wx' })
   await run(rcPath, ['/nologo', '/fo', resFile, rcFile], 20_000)
   const resIdentity = await fileIdentity(resFile)
-  if (!resIdentity.bytes) throw new Error('rc.exe did not produce launcher.res')
+  if (!resIdentity.bytes) throw new Error('rc.exe did not produce Windows process resources')
   return resFile
+}
+
+export async function brandWindowsRuntime({ stage, iconBytes, version }) {
+  if (!inside(temporaryRoot, stage)) throw new Error('Runtime branding requires a managed temporary directory')
+  await unredirectedDirectory(stage)
+  const target = resolve(stage, 'payload/runtime/17OSRuntime.exe')
+  await unredirectedDirectory(dirname(target))
+  const upstream = await fileIdentity(target)
+  const resources = await buildWindowsProcessResource({ stage, iconBytes, version, filename: '17OSRuntime.exe' })
+  const source = resolve(project, 'packaging/windows/WindowsProcessBranding.cs')
+  const framework = resolve(process.env.SystemRoot, 'Microsoft.NET/Framework64/v4.0.30319')
+  const editor = resolve(stage, 'WindowsProcessBranding.exe')
+  const run = (file, args, timeout) => execute(file, args, {
+    cwd: stage, windowsHide: true, timeout, maxBuffer: 262144,
+    env: { ...process.env, TMP: stage, TEMP: stage, TMPDIR: stage },
+  })
+  await run(resolve(framework, 'csc.exe'), ['/nologo', '/noconfig', '/warnaserror', '/platform:x64', '/optimize+',
+    '/reference:' + resolve(framework, 'System.dll'), '/reference:' + resolve(framework, 'System.Core.dll'),
+    '/win32res:' + resources, '/out:' + editor, source], 20_000)
+  await run(editor, [target], 90_000)
+  return upstream
 }
 
 async function buildWizardControls(stage, run, output) {

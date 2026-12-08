@@ -2,10 +2,12 @@
   "catalogUrl": "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/skin-catalog.json",
   "catalogUrls": [
     "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/skin-catalog.json",
-    "https://raw.githubusercontent.com/canyexuanfan/17OS/market/skin-catalog.json"
+    "https://raw.githubusercontent.com/canyexuanfan/17OS/market/skin-catalog.json",
+    "https://dl.17os.dev/market/skin-catalog.json"
   ],
   "packageBaseUrls": [
-    "https://github.com/canyexuanfan/17OS/releases/download/{tag}/"
+    "https://github.com/canyexuanfan/17OS/releases/download/{tag}/",
+    "https://dl.17os.dev/market/{tag}/"
   ],
   "catalogKeys": {
     "17os-market-202612": "Q/H3gSRJzj0QscAhJQO7xlDCi2t3ht4IzbOk0xwA9Pw="

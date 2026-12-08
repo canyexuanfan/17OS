@@ -98,6 +98,16 @@ internal static class DesktopSetupTransaction
                         if (ReadInstalled(root) != null) CheckProcessImages(root);
                         return 0;
                     }
+                    if (args.Length == 2 && args[0] == "stop-owned")
+                    {
+                        StopOwnedProcesses(root);
+                        return 0;
+                    }
+                    if ((args.Length == 4 || args.Length == 5) && args[0] == "write-storage-root")
+                    {
+                        WriteStorageRoot(root, args[2], args[3], args.Length == 5 ? args[4] : null);
+                        return 0;
+                    }
                     if (args.Length == 3 && (args[0] == "install" || args[0] == "discard-empty-stage"))
                     {
                         string stage = AbsoluteDirectory(args[2]);
@@ -135,6 +145,50 @@ internal static class DesktopSetupTransaction
         }
     }
 
+    private static void WriteStorageRoot(string installRoot, string pointerFileArg, string dataDirArg, string prevDataDirArg)
+    {
+        if (String.IsNullOrWhiteSpace(pointerFileArg) || String.IsNullOrWhiteSpace(dataDirArg))
+            throw new SetupError(10, "Missing data storage location.");
+        string pointerFile = Path.GetFullPath(pointerFileArg);
+        string pointerParent = Path.GetDirectoryName(pointerFile);
+        if (String.IsNullOrEmpty(pointerParent))
+            throw new SetupError(10, "Invalid storage pointer directory.");
+        string dataRoot = AbsoluteDirectory(dataDirArg);
+        if (WindowsPaths.Equals(dataRoot, installRoot) ||
+            dataRoot.StartsWith(installRoot + "\\", StringComparison.OrdinalIgnoreCase) ||
+            installRoot.StartsWith(dataRoot + "\\", StringComparison.OrdinalIgnoreCase))
+            throw new SetupError(10, "The data storage folder must be separate from the program folder.");
+        EnsureParent(dataRoot);
+        EnsureParent(pointerParent);
+        FileAttributes? ptrAttr = Attributes(pointerFile);
+        if (ptrAttr.HasValue && (ptrAttr.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+            throw new SetupError(10, "The storage pointer file is redirected.");
+        if (!String.IsNullOrWhiteSpace(prevDataDirArg))
+        {
+            string prevRoot = AbsoluteDirectory(prevDataDirArg);
+            if (!WindowsPaths.Equals(prevRoot, dataRoot))
+            {
+                string prevPtr = Path.Combine(pointerParent, "storage-prev-root.txt");
+                FileAttributes? prevAttr = Attributes(prevPtr);
+                if (!prevAttr.HasValue || (prevAttr.Value & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == 0)
+                {
+                    try { File.WriteAllText(prevPtr, prevRoot + "\n", Utf8); } catch { }
+                }
+            }
+        }
+        string tmp = pointerFile + "." + Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + ".tmp";
+        try
+        {
+            File.WriteAllText(tmp, dataRoot + "\n", Utf8);
+            if (File.Exists(pointerFile)) File.Delete(pointerFile);
+            File.Move(tmp, pointerFile);
+        }
+        finally
+        {
+            if (File.Exists(tmp)) { try { File.Delete(tmp); } catch { } }
+        }
+    }
+
     private static void Install(string root, string stage, string previous)
     {
         Inventory incoming = ReadInventory(stage, true);
@@ -159,16 +213,16 @@ internal static class DesktopSetupTransaction
         incoming.Files.Add(Uninstaller, uninstall);
         if (installed == null)
         {
-            Directory.Move(stage, root);
+            MoveDirectoryWithRetry(stage, root);
             return;
         }
 
-        Directory.Move(root, previous);
+        MoveDirectoryWithRetry(root, previous);
         var moved = new List<string>();
         bool installedNew = false;
         try
         {
-            Directory.Move(stage, root);
+            MoveDirectoryWithRetry(stage, root);
             installedNew = true;
             TransferRetained(previous, root, installed.Retained, moved);
         }
@@ -219,7 +273,7 @@ internal static class DesktopSetupTransaction
         CheckProcessImages(root);
         Recovery recovery = ReadRecovery(root, installed);
         if (recovery != null) RemoveRecovery(recovery);
-        Directory.Move(root, previous);
+        MoveDirectoryWithRetry(root, previous);
         var moved = new List<string>();
         try
         {
@@ -690,6 +744,82 @@ internal static class DesktopSetupTransaction
         {
             if (stream.Length > MaxPayloadBytes) throw new SetupError(10, "A desktop file exceeds its size limit.");
             return new Entry { Path = path, Size = stream.Length, Hash = Hex(sha.ComputeHash(stream)) };
+        }
+    }
+
+    private static void MoveDirectoryWithRetry(string source, string destination)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(source, destination);
+                return;
+            }
+            catch (Exception error)
+            {
+                if (!IsFileError(error) || attempt >= 20) throw;
+                Thread.Sleep(150);
+            }
+        }
+    }
+
+    private static void StopOwnedProcesses(string root)
+    {
+        int selfId = Process.GetCurrentProcess().Id;
+        string prefix = root + "\\";
+        string uninstallerPath = Path.Combine(root, Uninstaller);
+        var running = new List<Process>();
+        try
+        {
+            foreach (Process process in Process.GetProcesses())
+            {
+                bool keep = false;
+                try
+                {
+                    if (process.Id != selfId && !process.HasExited)
+                    {
+                        string image = process.MainModule.FileName;
+                        if (image.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                            !WindowsPaths.Equals(image, uninstallerPath))
+                        {
+                            running.Add(process);
+                            keep = true;
+                        }
+                    }
+                }
+                catch { }
+                finally { if (!keep) process.Dispose(); }
+            }
+            if (running.Count == 0) return;
+
+            foreach (Process process in running)
+            {
+                try { if (!process.HasExited) process.CloseMainWindow(); } catch { }
+            }
+            var timer = Stopwatch.StartNew();
+            while (timer.ElapsedMilliseconds < 3500)
+            {
+                bool anyAlive = false;
+                foreach (Process process in running)
+                {
+                    try { if (!process.HasExited) { anyAlive = true; break; } } catch { }
+                }
+                if (!anyAlive) return;
+                Thread.Sleep(120);
+            }
+            foreach (Process process in running)
+            {
+                try { if (!process.HasExited) process.Kill(); } catch { }
+            }
+            foreach (Process process in running)
+            {
+                try { if (!process.HasExited) process.WaitForExit(2000); } catch { }
+            }
+        }
+        finally
+        {
+            foreach (Process process in running) process.Dispose();
         }
     }
 

@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process'
 import {lstat,mkdir,mkdtemp,opendir,readFile,rename,rm,writeFile} from 'node:fs/promises'
 import {basename,dirname,resolve} from 'node:path'
 import {promisify} from 'node:util'
-import {buildWindowsInstaller,buildWindowsLauncherResource,readWindowsVCRuntime,verifyWindowsInstallerToolchain,windowsRuntimePaths}
+import {brandWindowsRuntime,buildWindowsInstaller,buildWindowsProcessResource,readWindowsVCRuntime,verifyWindowsInstallerToolchain,windowsRuntimePaths}
   from './windows-installer.mjs'
 import {desktopApplicationSources,desktopPackageVersion,hashPackageFile,inside,unredirectedDirectory} from './package-files.mjs'
 
@@ -110,7 +110,8 @@ async function build(){
     await writeFile(nativeSource,source,{flag:'wx'})
     const {stdout:iconBytes}=await run('git',['show',git+':host/assets/desktop-mark.ico'],stage,10000,
       {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
-    const launcherRes=await buildWindowsLauncherResource({stage,iconBytes,version})
+    const upstreamRuntime=await brandWindowsRuntime({stage,iconBytes,version})
+    const launcherRes=await buildWindowsProcessResource({stage,iconBytes,version,filename:'17OS.exe'})
     await run('rustc',['--edition=2024','--target=x86_64-pc-windows-msvc','-C','opt-level=s','-C','strip=symbols',
       '-C','panic=abort','-C','link-arg='+launcherRes,nativeSource,'-o',launcher],stage,120000)
     const files=await readPayload(payload)
@@ -119,7 +120,7 @@ async function build(){
     if(await currentSource()!==git)throw Error('Windows setup source changed during installer creation')
     await writeFile(resolve(target,'desktop-payload-manifest.json'),
       JSON.stringify({git,version,platform:'win32',arch:'x64',files},null,2)+'\n',{flag:'wx'})
-    const identity={git,version,launcher:files['17OS.exe'],runtime:files['runtime/17OSRuntime.exe'],
+    const identity={git,version,launcher:files['17OS.exe'],runtime:files['runtime/17OSRuntime.exe'],upstreamRuntime,
       marketSource:files['runtime/resources/app/plugins/marketplace/source.json'],installer:output.installer,
       file:resolve(target,output.name)}
     await writeFile(resolve(target,'build-receipt.json'),JSON.stringify(identity,null,2)+'\n',{flag:'wx'})

@@ -1,14 +1,15 @@
-import {app,BrowserWindow,clipboard,ipcMain,protocol,session} from 'electron'
-import {randomUUID} from 'node:crypto'
-import {mkdir,open,readFile,realpath,rename,unlink,writeFile} from 'node:fs/promises'
-import {dirname,isAbsolute,join} from 'node:path'
+import {app,BrowserWindow,clipboard,dialog,ipcMain,protocol,session} from 'electron'
+import {spawn} from 'node:child_process'
+import {createHash,randomUUID} from 'node:crypto'
+import {cp,lstat,mkdir,open,readdir,readFile,realpath,rename,statfs,unlink,writeFile} from 'node:fs/promises'
+import {basename,dirname,isAbsolute,join,relative,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {ControlStore} from './control-store.mjs'
 import {NativeControlStore} from './native-control-store.mjs'
 import {CommunityArchives} from './community-archives.mjs'
 import {lazyOfficialPluginSources} from './official-plugin-sources.mjs'
 import {MarketSearch} from './market-search.mjs'
-import {admitHostUpdatePolicy,checkHostRelease} from './host-updates.mjs'
+import {HOST_TARGETS,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,openHostReleaseInstaller,verifyHostRelease} from './host-updates.mjs'
 import {platformInfo} from './platform-info.mjs'
 import {pluginInterface} from './plugin-interface.mjs'
 import {admitCommunityCatalog,admitCommunitySkinCatalog} from '../plugins/marketplace/community-feed.mjs'
@@ -21,15 +22,95 @@ const args=process.argv.slice(app.isPackaged?1:2)
 const profile=args.find(arg=>arg.startsWith('--profile='))?.slice(10)??'desktop'
 if(!/^[a-z0-9][a-z0-9-]{0,47}$/.test(profile))throw Error('invalid desktop profile')
 const native=app.isPackaged&&process.platform==='win32'
+const hostTarget=`${process.platform}-${process.arch}`
+const normPath=value=>process.platform==='win32'?value.toLowerCase():value
+const samePath=(left,right)=>normPath(left)===normPath(right)
 const userRoot=native?process.env.LOCALAPPDATA:app.getPath('appData')
 if(!userRoot||!isAbsolute(userRoot))throw Error('invalid user data directory')
-const managed=app.isPackaged?join(userRoot,'17OS','desktop'):join(root,'.workspace','runtime')
+const installProgramRoot=!app.isPackaged?null
+  :process.platform==='win32'?dirname(dirname(process.execPath))
+  :process.platform==='darwin'?dirname(dirname(dirname(process.execPath)))
+  :dirname(process.execPath)
+const defaultDataBase=join(userRoot,'17OS')
+const storagePointerFile=join(defaultDataBase,'storage-root.txt')
+const storagePrevPointerFile=join(defaultDataBase,'storage-prev-root.txt')
+
+function overlapsInstallRoot(candidate){
+  if(!installProgramRoot)return false
+  const a=normPath(candidate),b=normPath(installProgramRoot)
+  if(a===b)return true
+  const relA=relative(b,a),relB=relative(a,b)
+  return (!!relA&&!isAbsolute(relA)&&!relA.startsWith('..'+sep)&&relA!=='..')||
+    (!!relB&&!isAbsolute(relB)&&!relB.startsWith('..'+sep)&&relB!=='..')
+}
+
+async function copyStorageSubtree(srcDir,dstDir){
+  const entries=await readdir(srcDir,{withFileTypes:true}).catch(()=>null)
+  if(!entries)return
+  await mkdir(dstDir,{recursive:true})
+  const skipNames=new Set(['session','lockfile','control.lock','SingletonLock','SingletonCookie','SingletonSocket'])
+  for(const item of entries){
+    if(skipNames.has(item.name)||item.name.endsWith('.tmp')||item.name.endsWith('.part')||item.isSymbolicLink())continue
+    const src=join(srcDir,item.name),dst=join(dstDir,item.name)
+    if(item.isDirectory())await copyStorageSubtree(src,dst)
+    else if(item.isFile())await cp(src,dst,{force:true})
+  }
+}
+
+async function readValidDataRootPointer(filePath){
+  try{
+    const ptrStat=await lstat(filePath)
+    if(ptrStat.isFile()&&!ptrStat.isSymbolicLink()&&ptrStat.size<=1024){
+      const raw=(await readFile(filePath,'utf8')).replace(/^\uFEFF/,'').trim()
+      if(raw&&isAbsolute(raw)&&(process.platform!=='win32'||/^[A-Za-z]:\\/.test(raw))&&!overlapsInstallRoot(raw))return raw
+    }
+  }catch{}
+  return null
+}
+
+async function hasDataBaseState(baseDir){
+  const nativeSnap=join(baseDir,'plugin-control',profile,'snapshot-v1')
+  const jsSnap=join(baseDir,'desktop',profile,'plugin-control','plugin-control.json')
+  return (await lstat(nativeSnap).then(()=>true,()=>false))||(await lstat(jsSnap).then(()=>true,()=>false))
+}
+
+async function resolvePackagedDataBase(){
+  let target=defaultDataBase
+  const configured=await readValidDataRootPointer(storagePointerFile)
+  if(configured){
+    try{
+      await mkdir(configured,{recursive:true})
+      if(samePath(await realpath(configured),configured))target=configured
+    }catch{}
+  }
+  const prevConfigured=await readValidDataRootPointer(storagePrevPointerFile)
+  const candidates=[prevConfigured,defaultDataBase].filter(Boolean)
+  const hasTarget=await hasDataBaseState(target)
+  if(!hasTarget){
+    for(const srcBase of candidates){
+      if(samePath(srcBase,target))continue
+      if(await hasDataBaseState(srcBase)){
+        await copyStorageSubtree(join(srcBase,'plugin-control'),join(target,'plugin-control')).catch(()=>{})
+        await copyStorageSubtree(join(srcBase,'desktop',profile),join(target,'desktop',profile)).catch(()=>{})
+        break
+      }
+    }
+  }
+  if(prevConfigured)await unlink(storagePrevPointerFile).catch(()=>{})
+  return target
+}
+
+const activeDataBase=app.isPackaged?await resolvePackagedDataBase():join(root,'.workspace')
+const managed=app.isPackaged?join(activeDataBase,'desktop'):join(root,'.workspace','runtime')
 const local=join(managed,profile)
 await mkdir(local,{recursive:true})
-if((await realpath(local)).toLowerCase()!==local.toLowerCase())throw Error('profile directory redirected')
+if(!samePath(await realpath(local),local))throw Error('profile directory redirected')
 app.setPath('userData',local)
 app.setPath('sessionData',join(local,'session'))
 app.setName('十七°OS')
+if(typeof app.userAgentFallback==='string'){
+  app.userAgentFallback=app.userAgentFallback.replaceAll('十七°OS','17OS').replace(/[^\x20-\x7e]/g,'')
+}
 if(process.platform==='win32')app.setAppUserModelId?.('Shiqi.17OS')
 app.enableSandbox()
 app.disableHardwareAcceleration()
@@ -140,11 +221,21 @@ const frontendBinding=value=>value&&typeof value==='object'&&!Array.isArray(valu
   typeof value.activation==='string'&&ticket.test(value.activation)&&
   typeof value.id==='string'&&/^[a-z0-9][a-z0-9._-]{0,79}$/.exec(value.id)?.[0]===value.id
 function hostUpdatePolicy(){
-  if(process.platform!=='win32'||process.arch!=='x64')return {source:null,invalid:false}
+  if(!HOST_TARGETS.includes(hostTarget))return Promise.resolve({source:null,invalid:false})
+  if(hostTarget==='win32-x64'){
+    return updatePolicy??=Promise.all([
+      readBounded(new URL('./windows-release-source.json',import.meta.url),16*1024),
+      officialPluginSources(),
+    ]).then(([bytes,{catalogKeys}])=>admitHostUpdatePolicy(bytes,catalogKeys),()=>({source:null,invalid:true}))
+  }
   return updatePolicy??=Promise.all([
-    readBounded(new URL('./windows-release-source.json',import.meta.url),16*1024),
+    readBounded(new URL('./posix-release-sources.json',import.meta.url),16*1024),
     officialPluginSources(),
-  ]).then(([bytes,{catalogKeys}])=>admitHostUpdatePolicy(bytes,catalogKeys),()=>({source:null,invalid:true}))
+  ]).then(([bytes,{catalogKeys}])=>{
+    const table=JSON.parse(bytes.toString('utf8'))
+    const entry=table&&typeof table==='object'&&Object.hasOwn(table,hostTarget)?table[hostTarget]:null
+    return admitHostUpdatePolicy(Buffer.from(JSON.stringify(entry)),catalogKeys)
+  },()=>({source:null,invalid:true}))
 }
 const hexColor=value=>typeof value==='string'&&value.length===7&&/^#[0-9a-f]{6}$/i.test(value)
 const defaultTitleBar='#f3f2ed/#172624'
@@ -164,8 +255,9 @@ pluginRoute('os:skin:verified',noArgs,async(_,live,market)=>{
 route('os:window:titlebar',args=>args.length===2&&hexColor(args[0])&&hexColor(args[1]),([color,symbolColor])=>{
   const pair=color.toLowerCase()+'/'+symbolColor.toLowerCase()
   if(!titleBarPairs.has(pair))throw Error('title bar skin is not verified')
-  if(process.platform==='win32'&&window&&!window.isDestroyed()){
-    window.setTitleBarOverlay({color:color.toLowerCase(),symbolColor:symbolColor.toLowerCase(),height:34})
+  if((process.platform==='win32'||process.platform==='linux')&&window&&!window.isDestroyed()&&
+    typeof window.setTitleBarOverlay==='function'){
+    try{window.setTitleBarOverlay({color:color.toLowerCase(),symbolColor:symbolColor.toLowerCase(),height:34})}catch{}
   }
   return true
 })
@@ -179,7 +271,65 @@ pluginRoute('os:plugin:settings-save',args=>args.length===3&&frontendBinding(arg
   Number.isSafeInteger(args[1])&&args[1]>=0,([binding,revision,values],live,market)=>
   market.saveAuthorSettings(binding,revision,values,live))
 route('os:platform:info',args=>args.length===1&&['storage','diagnostics'].includes(args[0]),
-  ([page])=>platformInfo(page,local,app))
+  async([page])=>{
+    const info=await platformInfo(page,local,app)
+    if(page!=='storage')return info
+    return {
+      ...info,
+      dataBase:activeDataBase,
+      defaultDataBase,
+      isCustomLocation:app.isPackaged&&!samePath(activeDataBase,defaultDataBase),
+      canRelocate:app.isPackaged,
+    }
+  })
+route('os:storage:relocate',args=>args.length<=1&&(args[0]===undefined||args[0]==='pick'||args[0]==='default'),
+  async([mode='pick'],live)=>{
+    if(!app.isPackaged)throw Error('仅正式安装版支持迁移全局数据存储目录')
+    let nextBase=defaultDataBase
+    if(mode==='pick'){
+      if(!window||window.isDestroyed())throw Error('window unavailable')
+      const picked=await dialog.showOpenDialog(window,{
+        title:'选择十七°OS 数据与插件存储位置',
+        buttonLabel:'选定此目录',
+        defaultPath:activeDataBase,
+        properties:['openDirectory','createDirectory'],
+      })
+      if(!live()||picked.canceled||!picked.filePaths?.[0])return {status:'cancelled'}
+      let raw=picked.filePaths[0].trim().replace(/[\\/]+$/,'')
+      if(/^[A-Za-z]:$/.test(raw))raw+='\\'
+      const leaf=basename(raw).toLowerCase()
+      nextBase=(leaf==='17 os data'||leaf==='17os')?raw:join(raw,'17 OS Data')
+    }
+    if(!isAbsolute(nextBase)||(process.platform==='win32'&&!/^[A-Za-z]:\\/.test(nextBase)))
+      throw Error('请选择有效的本地磁盘路径')
+    if(overlapsInstallRoot(nextBase))
+      throw Error('数据存储目录不能选在程序安装目录内部，以免覆盖升级时影响数据安全')
+    if(samePath(nextBase,activeDataBase))
+      return {status:'unchanged',targetDirectory:local,targetBase:activeDataBase}
+    await mkdir(nextBase,{recursive:true})
+    if(!samePath(await realpath(nextBase),nextBase))
+      throw Error('所选目录包含符号链接或重定向，已拒绝迁入')
+    const disk=await statfs(nextBase)
+    if(disk.bsize*disk.bavail<64*1024*1024)
+      throw Error('目标磁盘剩余空间不足 64 MiB，请选择其他磁盘分区')
+    await copyStorageSubtree(join(activeDataBase,'plugin-control'),join(nextBase,'plugin-control'))
+    await copyStorageSubtree(local,join(nextBase,'desktop',profile))
+    await mkdir(defaultDataBase,{recursive:true})
+    const tmpPtr=storagePointerFile+'.'+process.pid+'.tmp'
+    await writeFile(tmpPtr,nextBase+'\n','utf8')
+    await rename(tmpPtr,storagePointerFile)
+    return {
+      status:'migrated',
+      targetBase:nextBase,
+      targetDirectory:join(nextBase,'desktop',profile),
+      isDefault:samePath(nextBase,defaultDataBase),
+    }
+  })
+route('os:app:relaunch',noArgs,()=>{
+  app.relaunch()
+  app.exit(0)
+  return true
+})
 route('os:about',noArgs,async()=>{
   const [state,policy]=await Promise.all([
     openMarketplace().then(service=>service.status()).catch(()=>undefined),hostUpdatePolicy(),
@@ -190,7 +340,96 @@ route('os:about',noArgs,async()=>{
 })
 route('os:host:check-update',noArgs,async()=>{
   const policy=await hostUpdatePolicy()
-  return policy.invalid?{status:'invalid-configuration'}:checkHostRelease(policy.source,version)
+  return policy.invalid?{status:'invalid-configuration'}:checkHostRelease(policy.source,version,undefined,hostTarget)
+})
+function hostInstallerFileName(ver){
+  if(process.platform==='win32')return `17-OS-${ver}-x64-setup.exe`
+  if(process.platform==='darwin')return `17-OS-${ver}-${process.arch==='arm64'?'arm64':'x64'}.dmg`
+  return `17-OS-${ver}-${process.arch==='arm64'?'arm64':'x86_64'}.AppImage`
+}
+let hostUpdating=false
+route('os:host:install-update',noArgs,async(_,live)=>{
+  if(!app.isPackaged||!HOST_TARGETS.includes(hostTarget))throw Error('当前运行形态不支持在线安装更新')
+  if(hostUpdating)throw Error('系统更新已在下载中，请稍候')
+  const policy=await hostUpdatePolicy()
+  if(policy.invalid||!policy.source)throw Error('当前未配置有效的宿主更新签名源')
+  hostUpdating=true
+  try{
+    const manifest=await fetchHostReleaseManifest(policy.source)
+    const release=verifyHostRelease(manifest,policy.source,version,Date.now(),hostTarget)
+    if(release.status!=='available')return {status:release.status,version:release.version}
+    const updatesDir=join(local,'updates')
+    await mkdir(updatesDir,{recursive:true})
+    if(!samePath(await realpath(updatesDir),updatesDir))
+      throw Error('更新缓存目录被重定向，已拒绝写入')
+    const disk=await statfs(updatesDir,{bigint:true})
+    if(disk.bavail*disk.bsize<2n*BigInt(release.bytes))
+      throw Error('本地磁盘可用空间不足，无法下载更新安装包')
+    const fileName=hostInstallerFileName(release.version)
+    const finalInstaller=join(updatesDir,fileName)
+    const partFile=finalInstaller+'.'+process.pid+'.part'
+    await unlink(partFile).catch(()=>{})
+    const signal=AbortSignal.timeout(180000)
+    const hash=createHash('sha256')
+    let bytes=0
+    const handle=await open(partFile,'wx',0o600)
+    try{
+      const response=await openHostReleaseInstaller(policy.source,release.url,signal)
+      if(response.status!==200||!response.body){
+        await response.body?.cancel()
+        throw Error('下载更新安装包响应不完整')
+      }
+      for await(const chunk of response.body){
+        signal.throwIfAborted()
+        bytes+=chunk.byteLength
+        if(bytes>release.bytes)throw Error('安装包体积超出签名声明上限')
+        hash.update(chunk)
+        await handle.writeFile(chunk)
+      }
+      if(bytes!==release.bytes||hash.digest('hex')!==release.sha256)
+        throw Error('安装包 SHA-256 或长度校验未通过，已自动丢弃')
+      await handle.sync()
+    }finally{
+      await handle.close()
+    }
+    verifyHostRelease(manifest,policy.source,version,Date.now(),hostTarget)
+    await unlink(finalInstaller).catch(()=>{})
+    await rename(partFile,finalInstaller)
+    if(!live())return {status:'staged',version:release.version}
+    if(process.platform==='win32'){
+      const child=spawn(finalInstaller,[],{detached:true,stdio:'ignore',windowsHide:false})
+      child.unref()
+      setTimeout(()=>app.exit(0),180)
+      return {status:'launching',version:release.version}
+    }
+    if(process.platform==='linux'){
+      const {chmod}=await import('node:fs/promises')
+      const {shell}=await import('electron')
+      await chmod(finalInstaller,0o755)
+      const currentAppImage=process.env.APPIMAGE
+      if(currentAppImage&&isAbsolute(currentAppImage)){
+        try{
+          const stageAppImage=currentAppImage+'.'+process.pid+'.next'
+          await cp(finalInstaller,stageAppImage,{force:true})
+          await chmod(stageAppImage,0o755)
+          await rename(stageAppImage,currentAppImage)
+          const child=spawn(currentAppImage,[],{detached:true,stdio:'ignore'})
+          child.unref()
+          setTimeout(()=>app.exit(0),180)
+          return {status:'launching',version:release.version}
+        }catch{}
+      }
+      shell.showItemInFolder(finalInstaller)
+      return {status:'mounted',version:release.version,fileName}
+    }
+    const {shell}=await import('electron')
+    await shell.openPath(finalInstaller)
+    return {status:'mounted',version:release.version,fileName}
+  }catch(err){
+    throw err
+  }finally{
+    hostUpdating=false
+  }
 })
 const marketMethods=Object.freeze({
   check:null,marketStatus:'os:market:status',catalog:'os:market:catalog',prepare:'os:market:prepare',
@@ -328,6 +567,9 @@ else void app.whenReady().then(openWindow).catch(error=>{
 
 async function openWindow(){
   const web=session.defaultSession
+  if(typeof web.getUserAgent==='function'&&typeof web.setUserAgent==='function'){
+    web.setUserAgent(web.getUserAgent().replaceAll('十七°OS','17OS').replace(/[^\x20-\x7e]/g,''))
+  }
   web.setPermissionCheckHandler(()=>false)
   web.setPermissionRequestHandler((_contents,_permission,complete)=>complete(false))
   web.on('will-download',event=>event.preventDefault())
@@ -338,10 +580,16 @@ async function openWindow(){
     const inlineImage=scheme==='data:'&&details.resourceType==='image'
     callback({cancel:!shellFile&&!inlineImage&&!marketAsset(details.url)})
   })
+  const chromeOptions=process.platform==='darwin'
+    ?{titleBarStyle:'hidden',trafficLightPosition:{x:12,y:9}}
+    :process.platform==='linux'
+    ?{icon:join(dirname(entry),'../assets/desktop-mark-256.png'),titleBarStyle:'hidden',
+      titleBarOverlay:{color:'#f3f2ed',symbolColor:'#172624',height:34}}
+    :{icon:join(dirname(entry),'../assets/desktop-mark.ico'),titleBarStyle:'hidden',
+      titleBarOverlay:{color:'#f3f2ed',symbolColor:'#172624',height:34}}
   const frame=new BrowserWindow({
     title:'十七°OS',width:1220,height:790,minWidth:680,minHeight:520,
-    icon:join(dirname(entry),'../assets/desktop-mark.ico'),show:false,backgroundColor:'#f3f2ed',titleBarStyle:'hidden',
-    titleBarOverlay:{color:'#f3f2ed',symbolColor:'#172624',height:34},
+    show:false,backgroundColor:'#f3f2ed',...chromeOptions,
     webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),sandbox:true,contextIsolation:true,
       nodeIntegration:false,webviewTag:false,webSecurity:true,backgroundThrottling:!args.includes('--hidden')},
   })
