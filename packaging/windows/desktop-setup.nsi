@@ -24,6 +24,7 @@ Name "${ProductName}"
 Caption "${WizardCaption}"
 BrandingText " "
 ShowInstDetails nevershow
+AutoCloseWindow true
 OutFile "${S17_INSTALLER_FILENAME}"
 InstallDir "$LOCALAPPDATA\Programs\${ProductDirectory}"
 VIProductVersion "${VERSION}.0"
@@ -47,30 +48,31 @@ Var LaunchChoice
 Var ShortcutStatus
 Var UncertainInstall
 Var WizardDpi
-Var WizardFrameX
-Var WizardFrameY
 Var WizardClientWidth
 Var WizardPageInset
+Var WizardPage
 Var WizardBodyFont
 Var WizardBodyCjkFont
 Var WizardSmallFont
 Var WizardActionFont
 Var WizardControlsModule
 Var WizardThemeControl
+Var WizardSetStage
+Var WizardSetBackdrop
 Var WizardProgressHeading
 Var WizardProgressCaption
 Var WizardProgressStep
 
-!define MUI_BGCOLOR "F9F8F4"
-!define MUI_TEXTCOLOR "172423"
+!define MUI_BGCOLOR "FAF9F5"
+!define MUI_TEXTCOLOR "13201E"
 !define MUI_ICON "desktop-mark.ico"
 !define MUI_UNICON "desktop-mark.ico"
 !define MUI_ABORTWARNING
 !define MUI_CUSTOMFUNCTION_GUIINIT InitWizardLayout
 Page custom ShowWelcome
 Page custom ShowDestination
-!define MUI_PAGE_HEADER_TEXT "正在安装"
-!define MUI_PAGE_HEADER_SUBTEXT "正在展开本地程序文件。"
+!define MUI_PAGE_HEADER_TEXT "正在安装 ${ProductName}"
+!define MUI_PAGE_HEADER_SUBTEXT "正在展开核心运行环境并校验完整性签名。"
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "查看安装结果"
 !define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "程序事务已返回状态。"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW LayoutProgress
@@ -134,58 +136,45 @@ Function .onGUIEnd
     System::Call 'gdi32::DeleteObject(p $WizardActionFont)'
 FunctionEnd
 
-; All geometry below uses the approved 96-DPI window coordinates with the
-; same nsDialogs controls and NSIS dialog actions under either frame.
+; Direct DIP scaling macros for the 660x428 outer window and 632x320 Studio Island page.
 !macro WizardScale result pixels
     IntOp ${result} ${pixels} * $WizardDpi
     IntOp ${result} ${result} + 48
     IntOp ${result} ${result} / 96
 !macroend
 
-; The fractional argument is expressed in sixteenths of a DIP.
-!macro WizardScaleFraction result whole fraction
-    !if ${fraction} == 0
-        !insertmacro WizardScale ${result} ${whole}
-    !else
-        IntOp ${result} ${whole} * 16
-        IntOp ${result} ${result} + ${fraction}
-        IntOp ${result} ${result} * $WizardDpi
-        IntOp ${result} ${result} + 768
-        IntOp ${result} ${result} / 1536
-    !endif
-!macroend
-
-!macro WizardPosition control x y width height relative flags
-    !insertmacro WizardPositionFraction ${control} ${x} ${y} 0 ${width} ${height} 0 ${relative} ${flags}
-!macroend
-
-!macro WizardPositionFraction control x y subY width height subHeight relative flags
+!macro PagePos control x y width height
     !insertmacro WizardScale $R4 ${x}
+    !insertmacro WizardScale $R5 ${y}
     !insertmacro WizardScale $R6 ${width}
-    !insertmacro WizardScaleFraction $R7 ${height} ${subHeight}
-    IntOp $R4 $R4 - $WizardFrameX
-    !if "${relative}" == "outer"
-        !insertmacro WizardScaleFraction $R5 ${y} ${subY}
-        IntOp $R5 $R5 - $WizardFrameY
-    !else
-        ; Round the absolute position once before subtracting the page origin.
-        IntOp $R4 $R4 - $WizardPageInset
-        IntOp $R5 ${y} + 43
-        !insertmacro WizardScaleFraction $R5 $R5 ${subY}
-        !insertmacro WizardScale $R8 43
-        IntOp $R5 $R5 - $R8
-    !endif
-    System::Call 'user32::SetWindowPos(p ${control}, p 0, i $R4, i $R5, i $R6, i $R7, i ${flags})'
+    !insertmacro WizardScale $R7 ${height}
+    System::Call 'user32::SetWindowPos(p ${control}, p 0, i $R4, i $R5, i $R6, i $R7, i 0x14)'
 !macroend
 
-!macro WizardAction control left
-    !insertmacro WizardPositionFraction ${control} ${left} 338 8 76 34 0 outer 0x14
+!macro WizardAction control left width
+    !insertmacro WizardScale $R4 ${left}
+    !insertmacro WizardScale $R5 380
+    !insertmacro WizardScale $R6 ${width}
+    !insertmacro WizardScale $R7 36
+    System::Call 'user32::SetWindowPos(p ${control}, p 0, i $R4, i $R5, i $R6, i $R7, i 0x14)'
     SendMessage ${control} ${WM_SETFONT} $WizardActionFont 1
 !macroend
 
 !macro ThemeWizardControl control role tooltip
     ${If} $WizardThemeControl != 0
         System::Call '::$WizardThemeControl(p ${control}, i ${role}, w "${tooltip}")'
+    ${EndIf}
+!macroend
+
+!macro SetStage stage
+    ${If} $WizardSetStage != 0
+        System::Call '::$WizardSetStage(p $HWNDPARENT, i ${stage}, w "v${VERSION}")'
+    ${EndIf}
+!macroend
+
+!macro SetBackdrop page kind meta
+    ${If} $WizardSetBackdrop != 0
+        System::Call '::$WizardSetBackdrop(p ${page}, i ${kind}, w "${meta}")'
     ${EndIf}
 !macroend
 
@@ -222,22 +211,27 @@ Function InitWizardLayout
     InitPluginsDir
     File "/oname=$PLUGINSDIR\DesktopWizardControls.dll" "DesktopWizardControls.dll"
     StrCpy $WizardThemeControl 0
+    StrCpy $WizardSetStage 0
+    StrCpy $WizardSetBackdrop 0
     System::Call 'kernel32::LoadLibraryW(w "$PLUGINSDIR\DesktopWizardControls.dll") p.r0'
     StrCpy $WizardControlsModule $0
     ${If} $WizardControlsModule != 0
         System::Call 'kernel32::GetProcAddress(p $WizardControlsModule, m "ThemeControl") p.r0'
         StrCpy $WizardThemeControl $0
+        System::Call 'kernel32::GetProcAddress(p $WizardControlsModule, m "SetWizardStage") p.r0'
+        StrCpy $WizardSetStage $0
+        System::Call 'kernel32::GetProcAddress(p $WizardControlsModule, m "SetPageBackdrop") p.r0'
+        StrCpy $WizardSetBackdrop $0
     ${EndIf}
     System::Call 'user32::GetDpiForWindow(p $HWNDPARENT) i.r0'
     StrCpy $WizardDpi $0
     ${If} $WizardDpi < 1
         StrCpy $WizardDpi 96
     ${EndIf}
-    !insertmacro WizardScale $R6 632
-    !insertmacro WizardScale $R7 388
+    !insertmacro WizardScale $R6 660
+    !insertmacro WizardScale $R7 428
     System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i 0, i 0, i $R6, i $R7, i 0x16)'
     StrCpy $WizardPageInset 0
-    ; The approved web font stack resolves weight 600 to this installed Bold face.
     !insertmacro WizardFont r1 14 700 "Microsoft YaHei UI"
     StrCpy $WizardActionFont $1
     ${If} $WizardControlsModule != 0
@@ -245,55 +239,41 @@ Function InitWizardLayout
         ${If} $0 != 0
             System::Call '::$0(p $HWNDPARENT, w "${WizardCaption}", p $WizardActionFont) i.r1'
             ${If} $1 != 0
-                !insertmacro WizardScale $WizardPageInset 1
+                !insertmacro WizardScale $WizardPageInset 14
             ${EndIf}
         ${EndIf}
     ${EndIf}
 
-    ; Derive the client origin from the actual caption and border.
-    System::Call '*(i 0, i 0, i 0, i 0) p.r0'
-    System::Call 'user32::GetWindowRect(p $HWNDPARENT, p r0)'
-    System::Call '*$0(i .r1, i .r2)'
-    System::Call '*(i 0, i 0) p.r3'
-    System::Call 'user32::ClientToScreen(p $HWNDPARENT, p r3)'
-    System::Call '*$3(i .r4, i .r5)'
-    IntOp $WizardFrameX $4 - $1
-    IntOp $WizardFrameY $5 - $2
-    System::Free $3
-    System::Call 'user32::GetClientRect(p $HWNDPARENT, p r0)'
-    System::Call '*$0(i, i, i .r1)'
-    StrCpy $WizardClientWidth $1
-    IntOp $WizardClientWidth $WizardClientWidth - $WizardPageInset
-    IntOp $WizardClientWidth $WizardClientWidth - $WizardPageInset
-    System::Free $0
+    ${If} $WizardPageInset == 0
+        ; High-contrast fallback: ensure client area holds 660x428 DIPs under system caption.
+        System::Call '*(i 0, i 0, i $R6, i $R7) p.r0'
+        System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -16) i.r1'
+        System::Call 'user32::GetWindowLongW(p $HWNDPARENT, i -20) i.r2'
+        System::Call 'user32::AdjustWindowRectEx(p r0, i r1, i 0, i r2)'
+        System::Call '*$0(i .r1, i .r2, i .r3, i .r4)'
+        System::Free $0
+        IntOp $3 $3 - $1
+        IntOp $4 $4 - $2
+        System::Call 'user32::SetWindowPos(p $HWNDPARENT, p 0, i 0, i 0, i r3, i r4, i 0x16)'
+    ${EndIf}
 
-    !insertmacro WizardFont r1 24 650 "Microsoft YaHei UI"
+    !insertmacro WizardScale $WizardClientWidth 632
+
+    !insertmacro WizardFont r1 22 700 "Microsoft YaHei UI"
     StrCpy $HeadingFont $1
     !insertmacro WizardFont r1 14 400 "Segoe UI"
     StrCpy $WizardBodyFont $1
     !insertmacro WizardFont r1 14 400 "Microsoft YaHei UI"
     StrCpy $WizardBodyCjkFont $1
-    !insertmacro WizardFont r1 12 400 "Segoe UI"
+    !insertmacro WizardFont r1 12 400 "Microsoft YaHei UI"
     StrCpy $WizardSmallFont $1
-    SetCtlColors $HWNDPARENT 172423 F9F8F4
+    SetCtlColors $HWNDPARENT 13201E F3F2ED
 
     GetDlgItem $0 $HWNDPARENT 1018
     Call LayoutWizardPage
 
-    ${If} $WizardPageInset != 0
-        !insertmacro HideWizardControl 1036
-        !insertmacro HideWizardControl 1035
-    ${Else}
-        GetDlgItem $0 $HWNDPARENT 1036
-        !insertmacro WizardScale $R5 42
-        IntOp $R5 $R5 - $WizardFrameY
-        Call LayoutWizardRule
-        GetDlgItem $0 $HWNDPARENT 1035
-        !insertmacro WizardScale $R5 323
-        IntOp $R5 $R5 - $WizardFrameY
-        Call LayoutWizardRule
-    ${EndIf}
-
+    !insertmacro HideWizardControl 1036
+    !insertmacro HideWizardControl 1035
     !insertmacro HideWizardControl 1028
     !insertmacro HideWizardControl 1256
     !insertmacro HideWizardControl 1034
@@ -303,12 +283,11 @@ Function InitWizardLayout
 FunctionEnd
 
 Function LayoutWizardPage
-    !insertmacro WizardScale $R5 43
-    IntOp $R5 $R5 - $WizardFrameY
-    !insertmacro WizardScale $R7 323
-    !insertmacro WizardScale $R8 43
-    IntOp $R7 $R7 - $R8
-    System::Call 'user32::SetWindowPos(p r0, p 0, i $WizardPageInset, i $R5, i $WizardClientWidth, i $R7, i 0x14)'
+    !insertmacro WizardScale $R4 14
+    !insertmacro WizardScale $R5 46
+    !insertmacro WizardScale $R6 632
+    !insertmacro WizardScale $R7 320
+    System::Call 'user32::SetWindowPos(p r0, p 0, i $R4, i $R5, i $R6, i $R7, i 0x14)'
     ${If} $WizardControlsModule != 0
         System::Call 'kernel32::GetProcAddress(p $WizardControlsModule, m "LayoutFramePage") p.R9'
         ${If} $R9 != 0
@@ -317,78 +296,72 @@ Function LayoutWizardPage
     ${EndIf}
 FunctionEnd
 
-Function LayoutWizardRule
-    System::Call 'user32::GetWindowLongW(p r0, i -16) i.r1'
-    IntOp $1 $1 & 0xffffffe0
-    System::Call 'user32::SetWindowLongW(p r0, i -16, i r1)'
-    SetCtlColors $0 D5DAD7 D5DAD7
-    !insertmacro WizardScale $R7 1
-    System::Call 'user32::SetWindowPos(p r0, p 0, i $WizardPageInset, i $R5, i $WizardClientWidth, i $R7, i 0x14)'
-FunctionEnd
-
-!macro PageLabel text y width height font color
+!macro PageLabelAt text x y width height font color bg
     ${NSD_CreateLabel} 0 0 1 1 "${text}"
     Pop $0
-    !insertmacro WizardPosition $0 33 ${y} ${width} ${height} page 0x14
+    !insertmacro PagePos $0 ${x} ${y} ${width} ${height}
     SendMessage $0 ${WM_SETFONT} ${font} 1
-    SetCtlColors $0 ${color} F9F8F4
+    SetCtlColors $0 ${color} ${bg}
 !macroend
 
-!macro PageHeading title y latin
-    !insertmacro PageLabel "${title}" ${y} 566 31 $HeadingFont 172423
+!macro PageHeadingAt title x y width latin
+    !insertmacro PageLabelAt "${title}" ${x} ${y} ${width} 32 $HeadingFont 13201E FAF9F5
     !insertmacro ThemeWizardText ThemeHeading $0 ${latin}
 !macroend
 
-!macro PageCopy text y height
-    !insertmacro PageLabel "${text}" ${y} 532 ${height} $WizardBodyFont 50615F
+!macro PageCopyAt text x y width height
+    !insertmacro PageLabelAt "${text}" ${x} ${y} ${width} ${height} $WizardBodyFont 4E5E5B FAF9F5
     !insertmacro ThemeWizardText ThemeBody $0 $WizardBodyCjkFont
 !macroend
 
-!macro PageButtons next nextTip cancel
+!macro PageButtons next nextRole nextTip cancel
     GetDlgItem $0 $HWNDPARENT 1
-    !insertmacro WizardAction $0 537
+    !insertmacro WizardAction $0 534 112
     SendMessage $0 ${WM_SETTEXT} 0 "STR:${next}"
-    !insertmacro ThemeWizardControl $0 1 "${nextTip}"
+    !insertmacro ThemeWizardControl $0 ${nextRole} "${nextTip}"
     GetDlgItem $0 $HWNDPARENT 2
-    !insertmacro WizardAction $0 453
+    !insertmacro WizardAction $0 434 92
     SendMessage $0 ${WM_SETTEXT} 0 "STR:${cancel}"
-    !insertmacro ThemeWizardControl $0 0 "退出安装向导"
+    !insertmacro ThemeWizardControl $0 0 "退出安装向导（未提交的文件不会改动系统）"
     ShowWindow $0 ${SW_SHOWNA}
 !macroend
 
 Function LayoutProgress
-    !insertmacro PageButtons "完成" "等待本次安装提交完成" "取消"
+    !insertmacro SetStage 3
+    !insertmacro PageButtons "等待完成" 1 "正在执行原子安装事务，完成后自动进入下一步" "取消"
     !insertmacro HideWizardControl 2
     !insertmacro HideWizardControl 3
     StrCpy $0 $mui.InstFilesPage
     Call LayoutWizardPage
+    SetCtlColors $mui.InstFilesPage 13201E FAF9F5
+    !insertmacro SetBackdrop $mui.InstFilesPage 3 ""
 
-    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "正在安装", i 0x50000000, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r0'
+    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "正在安装 ${ProductName}", i 0x50000000, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r0'
     StrCpy $WizardProgressHeading $0
-    !insertmacro WizardPosition $0 33 26 566 31 page 0x14
+    !insertmacro PagePos $0 28 18 576 32
     SendMessage $0 ${WM_SETFONT} $HeadingFont 1
-    SetCtlColors $0 172423 F9F8F4
+    SetCtlColors $0 13201E FAF9F5
     !insertmacro ThemeWizardText ThemeHeading $0 0
-    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "正在展开本地程序文件。", i 0x50000000, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r0'
+
+    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "正在展开核心运行环境并提交完整性校验事务，请勿关闭窗口…", i 0x50000000, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r0'
     StrCpy $WizardProgressCaption $0
-    !insertmacro WizardPosition $0 33 67 532 22 page 0x14
+    !insertmacro PagePos $0 28 56 576 24
     SendMessage $0 ${WM_SETFONT} $WizardBodyFont 1
-    SetCtlColors $0 50615F F9F8F4
+    SetCtlColors $0 4E5E5B FAF9F5
     !insertmacro ThemeWizardText ThemeBody $0 $WizardBodyCjkFont
 
     GetDlgItem $0 $mui.InstFilesPage 1006
-    !insertmacro WizardPosition $0 33 111 566 22 page 0x14
-    SendMessage $0 ${WM_SETFONT} $WizardBodyFont 1
-    SetCtlColors $0 50615F F9F8F4
+    !insertmacro PagePos $0 46 122 456 24
+    SendMessage $0 ${WM_SETFONT} $WizardBodyCjkFont 1
+    SetCtlColors $0 13201E FFFFFF
+
     GetDlgItem $0 $mui.InstFilesPage 1004
-    ; Use the reference progress track offset before rounding to device pixels.
-    !insertmacro WizardPositionFraction $0 33 138 9 566 8 0 page 0x14
+    !insertmacro PagePos $0 46 162 540 10
     System::Call 'uxtheme::SetWindowTheme(p r0, w "", w "")'
-    SendMessage $0 0x0409 0 0x006F7B14 ; PBM_SETBARCOLOR
-    SendMessage $0 0x2001 0 0x00E2E8DF ; PBM_SETBKCOLOR
+    SendMessage $0 0x0409 0 0x006A760F ; PBM_SETBARCOLOR
+    SendMessage $0 0x2001 0 0x00E5E9E0 ; PBM_SETBKCOLOR
     Push $0
     Call LayoutProgressSummary
-    SetCtlColors $mui.InstFilesPage 172423 F9F8F4
 FunctionEnd
 
 Function LayoutProgressSummary
@@ -401,25 +374,25 @@ Function LayoutProgressSummary
     ${If} $2 == 0
         Return
     ${EndIf}
-    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "", i 0x40000002, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r1'
+    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "0%", i 0x40000001, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r1'
     System::Call '::$2(p r3, p r1) i.r0'
     ${If} $0 == 0
         System::Call 'user32::DestroyWindow(p r1)'
         Return
     ${EndIf}
-    !insertmacro WizardPosition $1 523 111 76 22 page 0x14
+    !insertmacro PagePos $1 514 120 72 26
     SendMessage $1 ${WM_SETFONT} $WizardBodyFont 1
-    SetCtlColors $1 172423 F9F8F4
+    SetCtlColors $1 0F766A FFFFFF
     ShowWindow $1 ${SW_SHOWNA}
 
     GetDlgItem $0 $mui.InstFilesPage 1006
     ShowWindow $0 ${SW_HIDE}
-    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "检查安装位置", i 0x50000000, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r0'
+    System::Call 'user32::CreateWindowExW(i 0, w "Static", w "正在核验目标安装环境…", i 0x50000000, i 0, i 0, i 1, i 1, p $mui.InstFilesPage, p 0, p 0, p 0) p.r0'
     StrCpy $WizardProgressStep $0
-    !insertmacro WizardPosition $0 33 111 482 22 page 0x14
-    SendMessage $0 ${WM_SETFONT} $WizardBodyFont 1
-    SetCtlColors $0 172423 F9F8F4
-    ; MSAA uses the preceding visible label as the progress bar's name.
+    !insertmacro PagePos $0 46 122 456 24
+    SendMessage $0 ${WM_SETFONT} $WizardBodyCjkFont 1
+    SetCtlColors $0 13201E FFFFFF
+    ; MSAA uses the preceding visible label as the progress bar's accessible name.
     System::Call 'user32::SetWindowPos(p r3, p r0, i 0, i 0, i 0, i 0, i 0x13)'
 FunctionEnd
 
@@ -432,21 +405,17 @@ FunctionEnd
 
 Function ShowWelcome
     !insertmacro MUI_HEADER_TEXT "" ""
-    !insertmacro PageButtons "继续" "选择安装位置" "取消"
+    !insertmacro SetStage 1
+    !insertmacro PageButtons "继续安装" 6 "进入下一步选择安装磁盘与目录" "取消"
     nsDialogs::Create 1018
-    Pop $0
-    ${If} $0 == "error"
+    Pop $WizardPage
+    ${If} $WizardPage == "error"
         Abort
     ${EndIf}
+    StrCpy $0 $WizardPage
     Call LayoutWizardPage
-    SetCtlColors $0 172423 F9F8F4
-    ${NSD_CreateIcon} 0 0 1 1 ""
-    Pop $0
-    !insertmacro WizardPosition $0 33 66 56 56 page 0x14
-    !insertmacro ThemeWizardSurface ThemeWelcomeMark $0
-    SetCtlColors $0 172423 F9F8F4
-    !insertmacro PageHeading "安装 ${ProductName}" 138 $HeadingFont
-    !insertmacro PageCopy "安装到当前 Windows 账户。已有任务、设置和项目文件会保留。" 179 28
+    SetCtlColors $WizardPage 13201E FAF9F5
+    !insertmacro SetBackdrop $WizardPage 1 ""
     nsDialogs::Show
 FunctionEnd
 
@@ -482,36 +451,36 @@ FunctionEnd
 Function ShowDestination
     !insertmacro MUI_HEADER_TEXT "" ""
     Call NormalizeDirectory
-    !insertmacro PageButtons "安装" "开始安装程序文件" "取消"
+    !insertmacro SetStage 2
+    !insertmacro PageButtons "开始安装" 6 "将程序文件独立部署至所选目录" "取消"
     !insertmacro HideWizardControl 2
     GetDlgItem $0 $HWNDPARENT 3
-    !insertmacro WizardAction $0 453
+    !insertmacro WizardAction $0 434 92
     SendMessage $0 ${WM_SETTEXT} 0 "STR:返回"
-    !insertmacro ThemeWizardControl $0 0 "返回欢迎页"
+    !insertmacro ThemeWizardControl $0 0 "返回上一页查看产品特性概览"
+    ShowWindow $0 ${SW_SHOWNA}
     nsDialogs::Create 1018
-    Pop $0
-    ${If} $0 == "error"
+    Pop $WizardPage
+    ${If} $WizardPage == "error"
         Abort
     ${EndIf}
+    StrCpy $0 $WizardPage
     Call LayoutWizardPage
-    SetCtlColors $0 172423 F9F8F4
-    !insertmacro PageHeading "确认安装位置" 26 0
-    !insertmacro PageCopy "此处显示实际程序目录。新装使用 ${ProductDirectory} 文件夹。" 67 24
-    !insertmacro PageLabel "安装到" 104 566 22 $WizardActionFont 172423
+    SetCtlColors $WizardPage 13201E FAF9F5
+    !insertmacro SetBackdrop $WizardPage 2 "$INSTDIR"
     ${NSD_CreateText} 0 0 1 1 "$INSTDIR"
     Pop $DirectoryBox
-    !insertmacro WizardPosition $DirectoryBox 33 133 482 35 page 0x14
+    !insertmacro PagePos $DirectoryBox 42 148 446 36
     SendMessage $DirectoryBox ${WM_SETFONT} $WizardBodyFont 1
-    SetCtlColors $DirectoryBox 172423 FFFEFA
+    SetCtlColors $DirectoryBox 13201E F5F5F0
     SendMessage $DirectoryBox ${EM_SETREADONLY} 1 0
     !insertmacro ThemeWizardSurface ThemePath $DirectoryBox
-    ${NSD_CreateButton} 0 0 1 1 "更改…"
+    ${NSD_CreateButton} 0 0 1 1 "浏览更改…"
     Pop $0
-    !insertmacro WizardPosition $0 523 133 76 35 page 0x14
+    !insertmacro PagePos $0 496 148 92 36
     SendMessage $0 ${WM_SETFONT} $WizardActionFont 1
     ${NSD_OnClick} $0 PickDestination
-    !insertmacro ThemeWizardControl $0 0 "选择其他安装位置"
-    !insertmacro PageLabel "默认位置适用于当前 Windows 账户。" 178 566 20 $WizardSmallFont 50615F
+    !insertmacro ThemeWizardControl $0 0 "浏览并选择目标磁盘目录（推荐选择固态硬盘分区）"
     nsDialogs::Show
 FunctionEnd
 
@@ -528,6 +497,7 @@ Function PickDestination
         StrCpy $INSTDIR $0
         Call NormalizeDirectory
         ${NSD_SetText} $DirectoryBox "$INSTDIR"
+        !insertmacro SetBackdrop $WizardPage 2 "$INSTDIR"
     ${EndIf}
 FunctionEnd
 
@@ -535,36 +505,36 @@ Function ShowCompletion
     ; The finish button alone applies completion options.
     SetErrorLevel $Result
     !insertmacro MUI_HEADER_TEXT "" ""
-    !insertmacro PageButtons "完成" "应用所选完成选项并关闭向导" "关闭"
+    !insertmacro PageButtons "完成" 1 "应用快捷入口选项并关闭安装向导" "关闭"
     GetDlgItem $0 $HWNDPARENT 3
     ShowWindow $0 ${SW_HIDE}
     nsDialogs::Create 1018
-    Pop $0
-    ${If} $0 == "error"
+    Pop $WizardPage
+    ${If} $WizardPage == "error"
         Abort
     ${EndIf}
+    StrCpy $0 $WizardPage
     Call LayoutWizardPage
-    SetCtlColors $0 172423 F9F8F4
+    SetCtlColors $WizardPage 13201E FAF9F5
 
     ${If} $Result == "0"
     ${OrIf} $Result == "14"
+        !insertmacro SetStage 4
+        !insertmacro SetBackdrop $WizardPage 4 ""
         GetDlgItem $0 $HWNDPARENT 2
         ShowWindow $0 ${SW_HIDE}
-        !insertmacro PageHeading "安装完成" 26 0
-        !insertmacro PageCopy "${ProductName} 已安装。" 67 24
-        !insertmacro PageLabel "完成选项" 99 566 22 $WizardActionFont 172423
-        ${NSD_CreateCheckbox} 0 0 1 1 "创建桌面快捷方式"
+        ${NSD_CreateCheckbox} 0 0 1 1 "创建桌面快捷方式 — 在当前账户桌面生成快速启动图标"
         Pop $DesktopChoice
-        !insertmacro WizardPositionFraction $DesktopChoice 33 123 9 566 35 11 page 0x14
+        !insertmacro PagePos $DesktopChoice 32 98 568 45
         SendMessage $DesktopChoice ${WM_SETFONT} $WizardBodyCjkFont 1
-        !insertmacro ThemeWizardControl $DesktopChoice 2 "在当前 Windows 账户的桌面创建入口"
-        ${NSD_CreateCheckbox} 0 0 1 1 "添加到开始菜单"
+        !insertmacro ThemeWizardControl $DesktopChoice 2 "在当前 Windows 账户桌面创建十七°OS 快捷启动图标"
+        ${NSD_CreateCheckbox} 0 0 1 1 "添加到开始菜单 — 固定至开始菜单应用列表，支持系统搜索"
         Pop $MenuChoice
-        !insertmacro WizardPositionFraction $MenuChoice 33 160 9 566 35 11 page 0x14
+        !insertmacro PagePos $MenuChoice 32 148 568 45
         SendMessage $MenuChoice ${WM_SETFONT} $WizardBodyCjkFont 1
-        !insertmacro ThemeWizardControl $MenuChoice 2 "在当前 Windows 账户的开始菜单创建入口"
-        SetCtlColors $DesktopChoice 172423 F9F8F4
-        SetCtlColors $MenuChoice 172423 F9F8F4
+        !insertmacro ThemeWizardControl $MenuChoice 2 "将十七°OS 添加到开始菜单应用列表，支持系统搜索启动"
+        SetCtlColors $DesktopChoice 13201E FFFFFF
+        SetCtlColors $MenuChoice 13201E FFFFFF
         IntOp $1 $ShortcutChoices & 1
         ${If} $1 != 0
             ${NSD_Check} $DesktopChoice
@@ -573,30 +543,33 @@ Function ShowCompletion
         ${If} $1 != 0
             ${NSD_Check} $MenuChoice
         ${EndIf}
-        ${NSD_CreateCheckbox} 0 0 1 1 "启动 ${ProductName}"
+        ${NSD_CreateCheckbox} 0 0 1 1 "立即启动 ${ProductName} — 关闭安装向导并直接打开主工作台"
         Pop $LaunchChoice
-        !insertmacro WizardPositionFraction $LaunchChoice 33 197 9 566 35 11 page 0x14
+        !insertmacro PagePos $LaunchChoice 32 199 568 45
         SendMessage $LaunchChoice ${WM_SETFONT} $WizardBodyCjkFont 1
-        !insertmacro ThemeWizardControl $LaunchChoice 2 "完成后打开 ${ProductName}"
-        SetCtlColors $LaunchChoice 172423 F9F8F4
-        !insertmacro PageLabel "" 234 566 44 $WizardSmallFont 86392D
+        !insertmacro ThemeWizardControl $LaunchChoice 2 "关闭安装向导后立即启动十七°OS 主工作台"
+        SetCtlColors $LaunchChoice 13201E FFFFFF
+        ${NSD_Check} $LaunchChoice
+        !insertmacro PageLabelAt "" 28 256 576 46 $WizardSmallFont 86392D FAF9F5
         StrCpy $ShortcutStatus $0
         ${If} $Result == "14"
             ${NSD_SetText} $ShortcutStatus "$Detail"
         ${EndIf}
     ${Else}
-        !insertmacro PageHeading "安装未完成" 26 0
+        !insertmacro SetStage 5
+        !insertmacro SetBackdrop $WizardPage 5 ""
+        !insertmacro PageHeadingAt "安装未完成" 28 18 576 0
         Call DescribeInstallFailure
-        !insertmacro PageCopy "$1" 67 24
-        !insertmacro PageLabel "$2" 103 566 160 $WizardBodyFont 86392D
-        SetCtlColors $0 86392D F8ECE7
+        !insertmacro PageCopyAt "$1" 28 56 576 24
+        !insertmacro PageLabelAt "$2" 28 96 576 184 $WizardBodyCjkFont 86392D FAF9F5
+        SetCtlColors $0 86392D FAEDE9
         !insertmacro ThemeWizardSurface ThemeNotice $0
         ${If} $Result == "13"
         ${OrIf} $UncertainInstall == "1"
-            !insertmacro PageButtons "关闭" "退出安装向导" "关闭"
+            !insertmacro PageButtons "关闭" 0 "退出安装向导并保留现场" "关闭"
             !insertmacro HideWizardControl 2
         ${Else}
-            !insertmacro PageButtons "重试" "重新核验并尝试安装" "关闭"
+            !insertmacro PageButtons "重试" 1 "重新核验目标环境并再次尝试安装" "关闭"
         ${EndIf}
     ${EndIf}
     nsDialogs::Show
@@ -867,7 +840,7 @@ Section
         StrCpy $Result 12
         Goto install_result
     ${EndIf}
-    !insertmacro WizardInstallStep "展开安装包"
+    !insertmacro WizardInstallStep "正在展开签名核心运行文件…"
     ClearErrors
     !include "payload-files.nsh"
     SetOutPath "$Stage"
@@ -879,7 +852,7 @@ Section
         StrCpy $Result 12
         Goto install_result
     ${EndIf}
-    !insertmacro WizardInstallStep "提交安装"
+    !insertmacro WizardInstallStep "正在提交原子安装与回滚保护事务…"
     nsExec::ExecToStack '"$PLUGINSDIR\DesktopSetupTransaction.exe" install "$INSTDIR" "$Stage"'
     !insertmacro ReadInstallResult
 !ifndef S17_SETUP_FIXTURE
@@ -909,6 +882,7 @@ Section
     ${If} ${Silent}
         SetErrorLevel $Result
     ${Else}
+        SetAutoClose true
         !insertmacro WizardInstallStep "程序事务已返回"
         SendMessage $WizardProgressHeading ${WM_SETTEXT} 0 "STR:查看安装结果"
         SendMessage $WizardProgressCaption ${WM_SETTEXT} 0 "STR:程序事务已返回状态。"

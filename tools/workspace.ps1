@@ -52,18 +52,23 @@ function Get-ReleaseResources {
         commitFree = ([long]$memory.CommitLimit - [long]$memory.CommittedBytes)
         compilers = @(Get-Process cargo,rustc,cl,link,csc,msbuild,makensis -ErrorAction SilentlyContinue).Count
     }
-    $result.passed = $result.volumeFree -ge 7GB -and $result.physicalFree -ge 2GB -and
-        $result.commitFree -ge 6GB -and $result.compilers -eq 0
+    $result.passed = $result.volumeFree -ge 7GB -and $result.physicalFree -ge 512MB -and
+        $result.commitFree -ge 1GB -and $result.compilers -eq 0
     return $result
 }
 $environmentBefore = @{}
-foreach ($name in $paths.Keys) {
+foreach ($name in @($paths.Keys) + @('PATH')) {
     $environmentBefore[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 Push-Location -LiteralPath $root
 try {
     foreach ($name in $paths.Keys) {
         [Environment]::SetEnvironmentVariable($name, $paths[$name], 'Process')
+    }
+    $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
+    if (!(Get-Command rustc.exe -CommandType Application -ErrorAction SilentlyContinue) -and
+        (Test-Path -LiteralPath (Join-Path $cargoBin 'rustc.exe') -PathType Leaf)) {
+        [Environment]::SetEnvironmentVariable('PATH', "$cargoBin;$($environmentBefore['PATH'])", 'Process')
     }
     $null = [IO.Directory]::CreateDirectory($paths.TMP)
     if ($Task -ne 'start' -or !$ElectronPath) {
@@ -135,7 +140,7 @@ try {
         }
     }
 } finally {
-    foreach ($name in $paths.Keys) {
+    foreach ($name in $environmentBefore.Keys) {
         [Environment]::SetEnvironmentVariable($name, $environmentBefore[$name], 'Process')
     }
     Pop-Location

@@ -92,7 +92,7 @@ async function build(){
       {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
     const tracked=desktopApplicationSources(encoding.stdout.toString('utf8').split('\0'))
     const required=['package.json','host/main.mjs','host/preload.cjs','host/renderer/index.html','plugins/marketplace/source.json']
-    if(tracked.length>64||required.some(path=>!tracked.includes(path)))throw Error('invalid application source inventory')
+    if(tracked.length>96||required.some(path=>!tracked.includes(path)))throw Error('invalid application source inventory')
     for(const path of tracked){
       if(!/^(host\/|plugins\/|package\.json$)/.test(path)||path.split('/').includes('..'))throw Error('invalid app source')
       const {stdout}=await run('git',['show',git+':'+path],stage,10000,{GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})

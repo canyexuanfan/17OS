@@ -205,7 +205,8 @@ async function buildWizardControls(stage, run, output) {
   const headers = ['shared', 'um', 'ucrt']
   const libraries = ['um', 'ucrt']
   const probes = ['Include/{version}/um/Windows.h', 'Include/{version}/shared/basetsd.h',
-    'Include/{version}/ucrt/corecrt.h', 'Lib/{version}/um/x86/comctl32.Lib', 'Lib/{version}/ucrt/x86/libucrt.lib']
+    'Include/{version}/ucrt/corecrt.h', 'Lib/{version}/um/x86/comctl32.Lib',
+    'Lib/{version}/um/x86/gdiplus.lib', 'Lib/{version}/ucrt/x86/libucrt.lib']
   let version
   for (const candidate of versions) {
     if ((await Promise.all(probes.map(probe => lstat(resolve(sdk, probe.replace('{version}', candidate)))
@@ -219,13 +220,13 @@ async function buildWizardControls(stage, run, output) {
     '/D_UNICODE', '/D_WIN32_WINNT=0x0A00', '/I' + resolve(tools, 'include'),
     ...headers.map(folder => '/I' + resolve(sdk, 'Include', version, folder)),
     '/Fo' + resolve(stage, 'DesktopWizardControls.obj'), '/Fe' + output,
-    resolve(stage, 'DesktopWizardControls.c'), '/link', '/INCREMENTAL:NO',
+    resolve(stage, 'DesktopWizardControls.c'), '/link', '/INCREMENTAL:NO', '/OPT:REF', '/OPT:ICF',
     '/IMPLIB:' + resolve(stage, 'DesktopWizardControls.lib'), '/LIBPATH:' + resolve(tools, 'lib/x86'),
     ...libraries.map(folder => '/LIBPATH:' + resolve(sdk, 'Lib', version, folder, 'x86')),
-    'kernel32.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib'], 30_000,
+    'kernel32.lib', 'user32.lib', 'gdi32.lib', 'comctl32.lib', 'gdiplus.lib'], 30_000,
   { PATH: bin + ';' + process.env.PATH, CL: '', _CL_: '', LINK: '', _LINK_: '' })
   const identity = await fileIdentity(output)
-  if (!identity.bytes || identity.bytes > 128 * 1024) throw new Error('Installer controls DLL exceeds its size budget')
+  if (!identity.bytes || identity.bytes > 192 * 1024) throw new Error('Installer controls DLL exceeds its size budget')
   return identity
 }
 
