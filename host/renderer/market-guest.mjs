@@ -67,33 +67,36 @@ function accept(event){
     else response.reject(Error(data.error))
   }
   void mount(event.data).catch(()=>{
-    document.querySelector('#market-root').replaceChildren(message('暂时无法加载独立插件市场。',true))
+    const root=document.querySelector('#market-root')
+    const wrap=el('div',undefined,'content')
+    wrap.append(message('暂时无法加载独立插件市场。',true))
+    root.replaceChildren(wrap)
   })
 }
 window.addEventListener('message',accept)
 
 async function mount({version,initialRoute}){
-  const element=document.querySelector('#market-assets')
-  const assets=JSON.parse(element.textContent)
-  element.remove()
-  const decode=value=>new TextDecoder().decode(Uint8Array.from(atob(value),byte=>byte.charCodeAt(0)))
-  const sheet=el('style')
-  sheet.nonce=assets.nonce
-  sheet.textContent=decode(assets.shell)+
-    '\nhtml,body{height:100%;margin:0;overflow:hidden}#market-root{display:block;height:100%;overflow:auto}body{background:var(--paper)}'
-  document.head.append(sheet)
-  const moduleUrl=URL.createObjectURL(new Blob([decode(assets.entry)],{type:'text/javascript'}))
-  const styleUrl=URL.createObjectURL(new Blob([decode(assets.style)],{type:'text/css'}))
-  const {createMarketController}=await import(moduleUrl).finally(()=>URL.revokeObjectURL(moduleUrl))
+  const {createMarketController}=await import('/market-view.mjs')
   const area=document.querySelector('#market-root')
   const show=(_title,content)=>area.replaceChildren(content)
   const methods=['marketStatus','catalog','prepare','inspectCommunity','inspectCommunityListing',
     'prepareCommunity','apply','search','verifiedSkins','cancel','copyText']
   const bridge=Object.freeze(Object.fromEntries(methods.map(method=>[method,(...args)=>request(method,...args)])))
   const platform={record:text=>void request('notice',text).catch(()=>{})}
-  const controller=createMarketController({bridge,area,show,platform,el,button,message,isActiveView:()=>true,
-    styleUrl,marketVersion:version,appearance,
-    openInstalledPlugin:target=>request('open-plugin',target)})
+  const controller=createMarketController({
+    bridge,
+    area,
+    show,
+    platform,
+    el,
+    button,
+    message,
+    isActiveView:()=>true,
+    styleUrl:'/market.css',
+    marketVersion:version,
+    appearance,
+    openInstalledPlugin:target=>request('open-plugin',target),
+  })
   if(initialRoute)controller.navigateRoute?.(initialRoute)
   window.addEventListener('keydown',event=>{
     if(event.key!=='Escape'||event.isComposing||event.defaultPrevented)return

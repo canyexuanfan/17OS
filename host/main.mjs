@@ -6,18 +6,16 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {ControlStore} from './control-store.mjs'
 import {NativeControlStore} from './native-control-store.mjs'
 import {CommunityArchives} from './community-archives.mjs'
-import {Marketplace} from './marketplace.mjs'
+import {lazyOfficialPluginSources} from './official-plugin-sources.mjs'
 import {MarketSearch} from './market-search.mjs'
 import {admitHostUpdatePolicy,checkHostRelease} from './host-updates.mjs'
 import {platformInfo} from './platform-info.mjs'
 import {pluginInterface} from './plugin-interface.mjs'
 import {admitCommunityCatalog,admitCommunitySkinCatalog} from '../plugins/marketplace/community-feed.mjs'
-protocol.registerSchemesAsPrivileged([{scheme:'s17-market',privileges:{standard:true,secure:true}}])
+protocol.registerSchemesAsPrivileged([{scheme:'s17-market',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}}])
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const entry=fileURLToPath(new URL('./renderer/index.html',import.meta.url))
-const source=JSON.parse(await readFile(new URL('../plugins/marketplace/source.json',import.meta.url),'utf8'))
-const skinSource=JSON.parse(await readFile(new URL('../plugins/marketplace/skin-source.json',import.meta.url),'utf8').catch(()=>'null'))
 const version=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version
 const args=process.argv.slice(app.isPackaged?1:2)
 const profile=args.find(arg=>arg.startsWith('--profile='))?.slice(10)??'desktop'
@@ -36,11 +34,21 @@ app.enableSandbox()
 app.disableHardwareAcceleration()
 // The renderer only loads local resources. Downloads run in the main process.
 app.commandLine.appendSwitch('disable-http-cache')
+app.commandLine.appendSwitch('disable-gpu-shader-disk-cache')
+app.commandLine.appendSwitch('disk-cache-size','1')
+app.commandLine.appendSwitch('media-cache-size','1')
+app.commandLine.appendSwitch('disable-background-networking')
+app.commandLine.appendSwitch('disable-component-update')
+app.commandLine.appendSwitch('disable-domain-reliability')
+app.commandLine.appendSwitch('no-pings')
 
 let window
 let generation=0
 let closing=false
 let updatePolicy
+let market
+let marketOpening
+let marketViewRevision=0
 let marketFrame
 let marketFrameRequest=0
 const routes=new Map()
@@ -83,10 +91,19 @@ function fileBlobCache(filePath){
 }
 const catalogCache=fileBlobCache(join(local,'official-catalog-cache.json'))
 const skinCatalogCache=fileBlobCache(join(local,'official-skin-catalog-cache.json'))
-const market=new Marketplace({store,source,skinSource,communityCatalog:readCommunityCatalog,
-  communitySkinCatalog:readCommunitySkinCatalog,catalogCache,skinCatalogCache,
-  archives:new CommunityArchives(join(local,'community-archives')),
-  marketArchives:new CommunityArchives(join(local,'market-archives'))})
+const officialPluginSources=lazyOfficialPluginSources((file,limit)=>
+  readBounded(new URL('../plugins/marketplace/'+file,import.meta.url),limit))
+
+function openMarketplace(){
+  return marketOpening??=Promise.all([import('./marketplace.mjs'),officialPluginSources()])
+    .then(([{Marketplace},{source,skinSource}])=>{
+      market=new Marketplace({store,source,skinSource,communityCatalog:readCommunityCatalog,
+        communitySkinCatalog:readCommunitySkinCatalog,catalogCache,skinCatalogCache,
+        archives:new CommunityArchives(join(local,'community-archives')),
+        marketArchives:new CommunityArchives(join(local,'market-archives'))})
+      return market
+    })
+}
 const marketSearch=new MarketSearch()
 const authorSearch=new MarketSearch('17 OS Author Search')
 const ticket=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -106,6 +123,16 @@ function route(name,accepted,perform){
     finally{outstanding.delete(task)}
   })
 }
+function pluginRoute(name,accepted,perform){
+  const marketView=name.startsWith('os:market:')
+  route(name,accepted,async(args,live)=>{
+    const revision=marketViewRevision
+    const service=await openMarketplace()
+    if(!live()||marketView&&revision!==marketViewRevision)throw Error('plugin view closed')
+    return perform(args,live,service)
+  })
+}
+
 const noArgs=args=>args.length===0
 const frontendBinding=value=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===3&&
   typeof value.digest==='string'&&/^sha256:[a-f0-9]{64}$/.exec(value.digest)?.[0]===value.digest&&
@@ -113,14 +140,16 @@ const frontendBinding=value=>value&&typeof value==='object'&&!Array.isArray(valu
   typeof value.id==='string'&&/^[a-z0-9][a-z0-9._-]{0,79}$/.exec(value.id)?.[0]===value.id
 function hostUpdatePolicy(){
   if(process.platform!=='win32'||process.arch!=='x64')return {source:null,invalid:false}
-  return updatePolicy??=readBounded(new URL('./windows-release-source.json',import.meta.url),16*1024)
-    .then(bytes=>admitHostUpdatePolicy(bytes,Object.values(source.catalogKeys)),()=>({source:null,invalid:true}))
+  return updatePolicy??=Promise.all([
+    readBounded(new URL('./windows-release-source.json',import.meta.url),16*1024),
+    officialPluginSources(),
+  ]).then(([bytes,{catalogKeys}])=>admitHostUpdatePolicy(bytes,catalogKeys),()=>({source:null,invalid:true}))
 }
 const hexColor=value=>typeof value==='string'&&value.length===7&&/^#[0-9a-f]{6}$/i.test(value)
 const defaultTitleBar='#f3f2ed/#172624'
 let titleBarPairs=new Set([defaultTitleBar])
 let appearanceRequest=0
-route('os:skin:verified',noArgs,async(_,live)=>{
+pluginRoute('os:skin:verified',noArgs,async(_,live,market)=>{
   const request=++appearanceRequest
   const result=await market.verifiedSkins(live)
   if(request===appearanceRequest&&live()){
@@ -139,19 +168,21 @@ route('os:window:titlebar',args=>args.length===2&&hexColor(args[0])&&hexColor(ar
   }
   return true
 })
-route('os:dock:contributions',noArgs,(_,live)=>market.dockContributions(live))
+pluginRoute('os:dock:contributions',noArgs,(_,live,market)=>market.dockContributions(live))
 route('os:plugin:contract',noArgs,()=>pluginInterface)
-route('os:plugin:frontend-action',args=>args.length===1&&frontendBinding(args[0]),
-  ([binding],live)=>market.runAuthorAction(binding,live))
-route('os:plugin:settings-read',args=>args.length===1&&frontendBinding(args[0]),
-  ([binding],live)=>market.readAuthorSettings(binding,live))
-route('os:plugin:settings-save',args=>args.length===3&&frontendBinding(args[0])&&
-  Number.isSafeInteger(args[1])&&args[1]>=0,([binding,revision,values],live)=>
+pluginRoute('os:plugin:frontend-action',args=>args.length===1&&frontendBinding(args[0]),
+  ([binding],live,market)=>market.runAuthorAction(binding,live))
+pluginRoute('os:plugin:settings-read',args=>args.length===1&&frontendBinding(args[0]),
+  ([binding],live,market)=>market.readAuthorSettings(binding,live))
+pluginRoute('os:plugin:settings-save',args=>args.length===3&&frontendBinding(args[0])&&
+  Number.isSafeInteger(args[1])&&args[1]>=0,([binding,revision,values],live,market)=>
   market.saveAuthorSettings(binding,revision,values,live))
 route('os:platform:info',args=>args.length===1&&['storage','diagnostics'].includes(args[0]),
   ([page])=>platformInfo(page,local,app))
 route('os:about',noArgs,async()=>{
-  const [state,policy]=await Promise.all([market.status().catch(()=>undefined),hostUpdatePolicy()])
+  const [state,policy]=await Promise.all([
+    openMarketplace().then(service=>service.status()).catch(()=>undefined),hostUpdatePolicy(),
+  ])
   return {version,contract:pluginInterface.contract,platform:process.platform,arch:process.arch,packaged:app.isPackaged,
     nativeControl:native&&!!state,marketVersion:state?.installed?.version??null,
     marketUiAvailable:state?.marketUiAvailable??false,enabled:state?.enabled??false,hostUpdateConfigured:!!policy.source}
@@ -166,31 +197,51 @@ const marketMethods=Object.freeze({
   prepareCommunity:'os:market:community-prepare',apply:'os:market:apply',search:'os:market:search',
   verifiedSkins:'os:skin:verified',cancel:'os:market:cancel',copyText:'os:clipboard:write',
 })
+let cachedShellMarketAssets=null
+function loadShellMarketAssets(){
+  return cachedShellMarketAssets??=Promise.all(['market-guest.mjs','styles.css'].map(file=>
+    readBounded(new URL('./renderer/'+file,import.meta.url),64*1024))).catch(error=>{
+      cachedShellMarketAssets=null
+      throw error
+    })
+}
+
 function marketAsset(requestUrl){
   const url=new URL(requestUrl)
   return marketFrame&&url.protocol==='s17-market:'&&url.hostname===marketFrame.token&&
     !url.port&&!url.username&&!url.password&&!url.search?url.pathname:undefined
 }
 
+const MARKET_FRAME_RESET='\nhtml,body{display:block!important;width:100%;height:100%;margin:0;overflow:hidden;background:var(--paper)}'+
+  '#market-root{display:block!important;grid-row:auto!important;grid-column:auto!important;width:100%;height:100%;overflow-y:auto;overflow-x:hidden}'
+
 async function serveMarketAsset(request){
   const lease=marketFrame
-  if(request.method!=='GET'||marketAsset(request.url)!=='/index.html')return new Response(null,{status:404})
-  const [guest,css]=await Promise.all(['market-guest.mjs','styles.css'].map(file=>
-    readBounded(new URL('./renderer/'+file,import.meta.url),64*1024)))
+  const pathname=marketAsset(request.url)
+  if(request.method!=='GET'||!lease||!pathname)return new Response(null,{status:404})
+  const subHeaders=type=>({'content-type':type,'cache-control':'no-store','access-control-allow-origin':'*'})
+  if(pathname==='/market-view.mjs')return new Response(lease.uiFiles.entryBytes,{headers:subHeaders('text/javascript; charset=utf-8')})
+  if(pathname==='/market.css')return new Response(lease.uiFiles.styleBytes,{headers:subHeaders('text/css; charset=utf-8')})
+  const [guest,css]=await loadShellMarketAssets()
   if(guest.length>64*1024||css.length>64*1024||marketFrame!==lease)return new Response(null,{status:404})
-  const nonce=randomUUID()
-  const assets=JSON.stringify({nonce,shell:css.toString('base64'),
-    entry:lease.uiFiles.entryBytes.toString('base64'),style:lease.uiFiles.styleBytes.toString('base64')})
-  const html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body>'+
-    '<main id="market-root"></main><script id="market-assets" type="application/json">'+assets+'</script>'+
-    '<script type="module" nonce="'+nonce+'">'+guest.toString('utf8')+'</script></body></html>'
+  if(pathname==='/shell.css'){
+    return new Response(Buffer.concat([css,Buffer.from(MARKET_FRAME_RESET,'utf8')]),{headers:subHeaders('text/css; charset=utf-8')})
+  }
+  if(pathname==='/market-guest.mjs')return new Response(guest,{headers:subHeaders('text/javascript; charset=utf-8')})
+  if(pathname!=='/index.html')return new Response(null,{status:404})
+  const html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'+
+    '<link rel="stylesheet" href="/shell.css">'+
+    '<link rel="stylesheet" href="/market.css" data-market-style="1">'+
+    '</head><body>'+
+    '<main id="market-root"><div class="content"><p role="status">正在加载插件市场与皮肤市场…</p></div></main>'+
+    '<script type="module" src="/market-guest.mjs"></script></body></html>'
   return new Response(html,{headers:{
     'content-type':'text/html; charset=utf-8','cache-control':'no-store',
-    'content-security-policy':"sandbox allow-scripts; default-src 'none'; script-src 'nonce-"+nonce+"' blob:; style-src 'nonce-"+nonce+"' blob:; img-src data:; base-uri 'none'; form-action 'none'",
+    'content-security-policy':"sandbox allow-scripts; default-src 'none'; script-src s17-market:; style-src s17-market:; img-src data:; base-uri 'none'; form-action 'none'",
   }})
 }
 
-route('os:market:ui',noArgs,async(_,live)=>{
+pluginRoute('os:market:ui',noArgs,async(_,live,market)=>{
   const request=++marketFrameRequest
   const verified=await market.resolveMarketUi(live)
   if(!verified||request!==marketFrameRequest||!live())return null
@@ -219,20 +270,20 @@ route('os:market:frame-call',args=>args.length===3&&typeof args[0]==='string'&&t
     if(marketFrame!==lease&&method!=='apply')throw Error('market view closed')
     return result
   })
-route('os:market:status',noArgs,()=>market.status(true))
-route('os:market:catalog',noArgs,(_,live)=>market.catalog(live))
-route('os:market:prepare',args=>args.length===2&&['install','enable','disable','rollback','uninstall'].includes(args[0])&&
-  (args[1]===null||typeof args[1]==='string'&&args[1].length<=180),([action,id])=>market.prepare(action,id))
+pluginRoute('os:market:status',noArgs,(_,__,market)=>market.status(true))
+pluginRoute('os:market:catalog',noArgs,(_,live,market)=>market.catalog(live))
+pluginRoute('os:market:prepare',args=>args.length===2&&['install','enable','disable','rollback','uninstall'].includes(args[0])&&
+  (args[1]===null||typeof args[1]==='string'&&args[1].length<=180),([action,id],_,market)=>market.prepare(action,id))
 const marketKind=value=>value===undefined||value==='plugin'||value==='skin'
-route('os:market:community-inspect',args=>(args.length===1||args.length===2&&marketKind(args[1]))&&
+pluginRoute('os:market:community-inspect',args=>(args.length===1||args.length===2&&marketKind(args[1]))&&
   typeof args[0]==='string'&&args[0].length>0&&args[0].length<=512,
-  ([url,kind],live)=>market.inspectCommunity(url,live,kind))
-route('os:market:community-listing',args=>(args.length===1||args.length===2&&marketKind(args[1]))&&
+  ([url,kind],live,market)=>market.inspectCommunity(url,live,kind))
+pluginRoute('os:market:community-listing',args=>(args.length===1||args.length===2&&marketKind(args[1]))&&
   typeof args[0]==='string'&&args[0].length>0&&args[0].length<=120,
-  ([id,kind],live)=>market.inspectCommunityListing(id,live,kind))
-route('os:market:community-prepare',args=>args.length===2&&['enable','disable','uninstall','rollback'].includes(args[0])&&
-  typeof args[1]==='string'&&args[1].length>0&&args[1].length<=160,([action,id])=>market.prepareCommunity(action,id))
-route('os:market:apply',args=>args.length===1&&typeof args[0]==='string'&&ticket.test(args[0]),async([id],live)=>{
+  ([id,kind],live,market)=>market.inspectCommunityListing(id,live,kind))
+pluginRoute('os:market:community-prepare',args=>args.length===2&&['enable','disable','uninstall','rollback'].includes(args[0])&&
+  typeof args[1]==='string'&&args[1].length>0&&args[1].length<=160,([action,id],_,market)=>market.prepareCommunity(action,id))
+pluginRoute('os:market:apply',args=>args.length===1&&typeof args[0]==='string'&&ticket.test(args[0]),async([id],live,market)=>{
   const state=await market.commit(id,live)
   marketFrameRequest++
   if(marketFrame&&(!state.enabled||!state.marketUiAvailable||marketFrame.sha256!==state.installed?.sha256)){
@@ -247,11 +298,11 @@ route('os:market:apply',args=>args.length===1&&typeof args[0]==='string'&&ticket
   if(window&&!window.isDestroyed())window.webContents.send('os:dock:changed')
   return state
 })
-route('os:market:search',args=>args.length===1&&typeof args[0]==='string'&&args[0].length<=120,
-  ([query],live)=>market.search(query,marketSearch,live))
-route('os:plugin:search',args=>args.length===3&&typeof args[0]==='string'&&args[0].length<=160&&
+pluginRoute('os:market:search',args=>args.length===1&&typeof args[0]==='string'&&args[0].length<=120,
+  ([query],live,market)=>market.search(query,marketSearch,live))
+pluginRoute('os:plugin:search',args=>args.length===3&&typeof args[0]==='string'&&args[0].length<=160&&
   typeof args[1]==='string'&&args[1].length<=80&&typeof args[2]==='string'&&args[2].length<=120,
-  ([packageId,id,query],live)=>market.searchAuthorService(packageId,id,query,async(records,input)=>{
+  ([packageId,id,query],live,market)=>market.searchAuthorService(packageId,id,query,async(records,input)=>{
     try{return await authorSearch.search(records,input)}
     finally{authorSearch.close('plugin service complete')}
   },live))
@@ -262,7 +313,8 @@ route('os:clipboard:write',args=>args.length===1&&typeof args[0]==='string'&&arg
 })
 
 function releaseView(){
-  market.cancel()
+  marketViewRevision++
+  market?.cancel()
   marketSearch.close()
   authorSearch.close('plugin service released')
 }
@@ -282,7 +334,8 @@ async function openWindow(){
   web.webRequest.onBeforeRequest((details,callback)=>{
     const scheme=new URL(details.url).protocol
     const shellFile=scheme==='file:'&&details.resourceType!=='subFrame'&&!details.frame?.parent
-    callback({cancel:!shellFile&&!marketAsset(details.url)})
+    const inlineImage=scheme==='data:'&&details.resourceType==='image'
+    callback({cancel:!shellFile&&!inlineImage&&!marketAsset(details.url)})
   })
   const frame=new BrowserWindow({
     title:'十七°OS',width:1220,height:790,minWidth:680,minHeight:520,
@@ -329,6 +382,7 @@ async function openWindow(){
     if(args.includes('--show-inactive'))frame.showInactive()
     else frame.show()
   }
+  void loadShellMarketAssets().catch(()=>{})
   if(args.includes('--probe')){
     const proof=await frame.webContents.executeJavaScript(`JSON.stringify({
       slots:document.querySelectorAll('[data-slot]').length,settings:!!document.querySelector('#settings'),

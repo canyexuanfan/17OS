@@ -14,7 +14,7 @@
     "node": ">=22.16.0"
   },
   "scripts": {
-    "start": "electron .",
+    "start": "node tools/start-desktop.mjs",
     "test": "node --test",
     "market:live": "node tools/verify-live-market.mjs"
   },

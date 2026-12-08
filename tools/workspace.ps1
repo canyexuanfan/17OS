@@ -97,11 +97,7 @@ try {
                 $electron.WaitForExit()
                 $code = $electron.ExitCode
             } else {
-                if ($startArguments.Count) {
-                    & $node $npm start -- @startArguments
-                } else {
-                    & $node $npm start
-                }
+                & $node (Join-Path $root 'tools/start-desktop.mjs') @startArguments
                 $code = $LASTEXITCODE
             }
         }

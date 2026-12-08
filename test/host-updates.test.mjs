@@ -4,6 +4,7 @@ import test from 'node:test'
 import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,admitHostUpdatePolicy,checkHostRelease,hostReleaseSource,verifyHostRelease}
   from '../host/host-updates.mjs'
 import {HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
+import {lazyOfficialPluginSources} from '../host/official-plugin-sources.mjs'
 
 test('host updates require their own signed and compatible Windows installer release',()=>{
   const pair=generateKeyPairSync('ed25519')
@@ -62,4 +63,25 @@ test('absent or invalid optional host trust leaves the updater disabled',async()
   assert.deepEqual(admitHostUpdatePolicy(Buffer.from('{broken'),[]),{source:null,invalid:true})
   assert.throws(()=>hostReleaseSource({...config,manifestUrl:'https://admin:pw@updates.example.com/list.json'}),/trust/)
   assert.deepEqual(await checkHostRelease(null,'0.1.16',()=>{throw Error('unexpected network request')}),{status:'unconfigured'})
+})
+
+test('optional catalog settings have independent trust and reject malformed or oversized inputs',async()=>{
+  const key=generateKeyPairSync('ed25519').publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64')
+  const skin={catalogKeys:{skin:key},trustedPublishers:['trusted/skin'],catalogUrl:'https://skins.example.com/catalog.json'}
+  const calls=[]
+  const sources=lazyOfficialPluginSources(async(file,limit)=>{
+    calls.push(file)
+    return file==='source.json'?Buffer.alloc(limit+1):Buffer.from(JSON.stringify(skin))
+  })
+  assert.deepEqual(calls,[])
+  const pending=sources()
+  assert.equal(sources(),pending)
+  const {source,skinSource,catalogKeys}=await pending
+  assert.deepEqual(source,{catalogKeys:{},trustedPublishers:[]})
+  assert.deepEqual(skinSource,skin)
+  assert.deepEqual(catalogKeys,[key])
+  assert.deepEqual(calls.sort(),['skin-source.json','source.json'])
+  const conflicting=Buffer.from(JSON.stringify({schema:HOST_SOURCE,keyId:'desktop',publicKey:key,
+    manifestUrl:'https://updates.example.com/host.json'}))
+  assert.deepEqual(admitHostUpdatePolicy(conflicting,catalogKeys),{source:null,invalid:true})
 })

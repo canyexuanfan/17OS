@@ -250,7 +250,8 @@ header img {
 }
 
 .rail[inert] {
-  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .workspace > [data-slot="right"] {
