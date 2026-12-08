@@ -1,0 +1,24 @@
+{
+  "name": "17os",
+  "version": "0.1.16",
+  "description": "十七°OS (17° OS) — Minimal Modular Desktop OS Kernel for Specialized Agents",
+  "license": "Apache-2.0",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/canyexuanfan/17OS.git"
+  },
+  "type": "module",
+  "main": "host/main.mjs",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "market:live": "node tools/verify-live-market.mjs"
+  },
+  "devDependencies": {
+    "electron": "43.2.0"
+  }
+}

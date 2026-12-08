@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; frame-src s17-market:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>十七°OS</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="navigation-rail.css">
+  <link rel="stylesheet" href="shell-settings.css">
+  <link rel="stylesheet" href="workspace-dock.css">
+  <script type="module" src="navigation-rail.mjs"></script>
+  <script type="module" src="workspace.mjs"></script>
+</head>
+<body>
+  <header>
+    <button id="rail-toggle" class="chrome-button" type="button" aria-label="展开左侧导航" aria-controls="application-rail" aria-expanded="false" title="展开左侧导航 · Ctrl B">
+      <img alt="" src="../assets/desktop-mark.png">
+    </button>
+    <strong class="brand-wordmark"><span>十七°OS</span><span class="brand-edition-dot" aria-hidden="true"></span></strong>
+    <div data-slot="top"></div>
+    <div class="title-actions">
+      <button id="top-search" class="chrome-search-pill" type="button" aria-label="搜索" title="全局命令与搜索 · Ctrl K">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+        <span>搜索或跳转…</span>
+        <kbd aria-hidden="true">Ctrl K</kbd>
+      </button>
+      <button id="notifications" class="chrome-button" type="button" aria-label="通知" title="通知中心">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 16h14l-2-3V9a5 5 0 0 0-10 0v4zm5 3a2 2 0 0 0 4 0"/></svg>
+        <span id="notice-dot" class="notice-badge-dot" hidden></span>
+      </button>
+      <span id="profile" class="title-avatar" role="img" aria-label="当前工作台" title="十七°OS"><span aria-hidden="true">17°</span></span>
+    </div>
+  </header>
+  <div class="workspace">
+    <nav id="application-rail" class="rail" aria-label="应用导航" inert>
+      <div id="rail-actions">
+        <button id="home" type="button" aria-label="首页" data-tip="回到首页">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3zM9 20v-6h6v6"/></svg>
+        </button>
+        <button id="rail-search" type="button" aria-label="搜索" data-tip="命令面板 · Ctrl K">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+        </button>
+        <div data-slot="left"></div>
+        <div id="rail-market-slot"></div>
+        <button id="settings" type="button" aria-label="设置" data-tip="设置 · Ctrl ,">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3h4l.5 2.6 1.7 1 2.5-.9 2 3.4-2 1.8v2.2l2 1.8-2 3.4-2.5-.9-1.7 1-.5 2.6h-4l-.5-2.6-1.7-1-2.5.9-2-3.4 2-1.8v-2.2l-2-1.8 2-3.4 2.5.9 1.7-1z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z"/></svg>
+        </button>
+      </div>
+      <div id="rail-floating-tip" class="rail-floating-tip" aria-hidden="true"></div>
+    </nav>
+    <div class="center">
+      <section id="ambient-zero" class="zero-stage" aria-label="起始台">
+        <div class="zero-stage-inner">
+          <div class="zero-brand-orb">
+            <img alt="十七°OS" src="../assets/desktop-mark-256.png" width="256" height="256">
+          </div>
+          <div id="landing-composer" hidden></div>
+          <p class="zero-slogan">
+            <span lang="zh-CN">面向专业化Agent的模块化操作系统，自由组合专属于你的专业Agent工作台。</span>
+            <span lang="en">The Modular OS for Specialized Agents. Build a workspace tailored to your own specialized agents.</span>
+          </p>
+        </div>
+      </section>
+      <main id="active-surface" data-slot="main" aria-label="主区"></main>
+      <div data-slot="bottom"></div>
+    </div>
+    <aside data-slot="right" aria-label="右侧栏"></aside>
+  </div>
+</body>
+</html>

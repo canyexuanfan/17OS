@@ -1,0 +1,220 @@
+.rail {
+  z-index: 30;
+  width: 44px;
+  align-items: center;
+  padding: 6px 0 10px;
+  overflow: visible;
+}
+
+.rail button {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  margin-bottom: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--soft);
+  transition: background 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms ease, box-shadow 150ms ease;
+}
+
+.rail button:hover:enabled {
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
+  border-color: var(--line);
+  color: var(--ink);
+  box-shadow: 0 2px 6px rgba(19, 32, 30, 0.05);
+}
+
+.rail button[aria-pressed="true"] {
+  background: var(--raised);
+  border-color: rgba(15, 118, 106, 0.2);
+  color: var(--accent);
+  box-shadow: 0 3px 10px -2px rgba(15, 118, 106, 0.14);
+}
+
+.rail button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+/* Unclipped Instant Floating Right Capsule Tooltip */
+.rail-floating-tip {
+  position: absolute;
+  left: calc(100% + 5px);
+  top: 0;
+  translate: -4px -50%;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: #162422;
+  color: #f7f9f8;
+  font-size: calc(11.5 * 1rem / 14);
+  font-weight: 550;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px -4px rgba(19, 32, 30, 0.28);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 90;
+  transition: opacity 130ms ease, translate 150ms var(--ease-out);
+}
+
+.rail:not([inert]) .rail-floating-tip[data-open="true"] {
+  opacity: 1;
+  translate: 0 -50%;
+}
+
+#rail-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  flex: 0 1 auto;
+  padding: 3px 0;
+  overflow: visible;
+}
+
+#rail-actions [data-slot="left"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+#rail-actions [data-slot="left"]::-webkit-scrollbar {
+  display: none;
+}
+
+#rail-actions [data-slot="left"]:empty,
+#rail-market-slot:empty {
+  display: none;
+}
+
+#rail-actions [data-slot="left"][data-rail-fade="bottom"] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent 100%);
+}
+
+#rail-actions [data-slot="left"][data-rail-fade="top"] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+}
+
+#rail-actions [data-slot="left"][data-rail-fade="both"] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+#rail-market-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  width: 100%;
+}
+
+#rail-actions svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.7;
+}
+
+.rail:not([inert]) #rail-actions {
+  animation: navigation-rise 180ms cubic-bezier(.22, .61, .36, 1) both;
+}
+
+.rail:not([inert]):not([data-rail-settled="true"]) #rail-actions > button,
+.rail:not([inert]):not([data-rail-settled="true"]) #rail-actions [data-slot="left"] > button,
+.rail:not([inert]):not([data-rail-settled="true"]) #rail-market-slot > button {
+  animation: navigation-land 120ms ease-out calc(180ms + var(--navigation-index, 0) * 24ms) both;
+}
+
+#rail-actions > :nth-child(2) { --navigation-index: 1; }
+#rail-actions [data-slot="left"] > button:nth-child(1) { --navigation-index: 2; }
+#rail-actions [data-slot="left"] > button:nth-child(2) { --navigation-index: 3; }
+#rail-actions [data-slot="left"] > button:nth-child(3) { --navigation-index: 4; }
+#rail-actions [data-slot="left"] > button:nth-child(4) { --navigation-index: 5; }
+#rail-actions [data-slot="left"] > button:nth-child(5) { --navigation-index: 6; }
+#rail-actions [data-slot="left"] > button:nth-child(6) { --navigation-index: 7; }
+#rail-actions [data-slot="left"] > button:nth-child(7) { --navigation-index: 8; }
+#rail-actions [data-slot="left"] > button:nth-child(n+8) { --navigation-index: 9; }
+
+#rail-actions:has([data-slot="left"]:empty) > #rail-market-slot > button { --navigation-index: 2; }
+#rail-actions:has([data-slot="left"] > button:nth-child(1):last-child) > #rail-market-slot > button { --navigation-index: 3; }
+#rail-actions:has([data-slot="left"] > button:nth-child(2):last-child) > #rail-market-slot > button { --navigation-index: 4; }
+#rail-actions:has([data-slot="left"] > button:nth-child(3):last-child) > #rail-market-slot > button { --navigation-index: 5; }
+#rail-actions:has([data-slot="left"] > button:nth-child(4):last-child) > #rail-market-slot > button { --navigation-index: 6; }
+#rail-actions:has([data-slot="left"] > button:nth-child(5):last-child) > #rail-market-slot > button { --navigation-index: 7; }
+#rail-actions:has([data-slot="left"] > button:nth-child(6):last-child) > #rail-market-slot > button { --navigation-index: 8; }
+#rail-actions:has([data-slot="left"] > button:nth-child(7):last-child) > #rail-market-slot > button { --navigation-index: 9; }
+#rail-actions:has([data-slot="left"] > button:nth-child(n+8)) > #rail-market-slot > button { --navigation-index: 10; }
+
+#rail-actions:has([data-slot="left"]:empty):has(#rail-market-slot:empty) > #settings { --navigation-index: 2; }
+#rail-actions:has([data-slot="left"]:empty):has(#rail-market-slot > button) > #settings { --navigation-index: 3; }
+#rail-actions:has([data-slot="left"] > button:nth-child(1):last-child):has(#rail-market-slot:empty) > #settings { --navigation-index: 3; }
+#rail-actions:has([data-slot="left"] > button:nth-child(1):last-child):has(#rail-market-slot > button) > #settings { --navigation-index: 4; }
+#rail-actions:has([data-slot="left"] > button:nth-child(2):last-child):has(#rail-market-slot:empty) > #settings { --navigation-index: 4; }
+#rail-actions:has([data-slot="left"] > button:nth-child(2):last-child):has(#rail-market-slot > button) > #settings { --navigation-index: 5; }
+#rail-actions:has([data-slot="left"] > button:nth-child(3):last-child):has(#rail-market-slot:empty) > #settings { --navigation-index: 5; }
+#rail-actions:has([data-slot="left"] > button:nth-child(3):last-child):has(#rail-market-slot > button) > #settings { --navigation-index: 6; }
+#rail-actions:has([data-slot="left"] > button:nth-child(4):last-child):has(#rail-market-slot:empty) > #settings { --navigation-index: 6; }
+#rail-actions:has([data-slot="left"] > button:nth-child(4):last-child):has(#rail-market-slot > button) > #settings { --navigation-index: 7; }
+#rail-actions:has([data-slot="left"] > button:nth-child(5):last-child):has(#rail-market-slot:empty) > #settings { --navigation-index: 7; }
+#rail-actions:has([data-slot="left"] > button:nth-child(5):last-child):has(#rail-market-slot > button) > #settings { --navigation-index: 8; }
+#rail-actions:has([data-slot="left"] > button:nth-child(6):last-child):has(#rail-market-slot:empty) > #settings { --navigation-index: 8; }
+#rail-actions:has([data-slot="left"] > button:nth-child(6):last-child):has(#rail-market-slot > button) > #settings { --navigation-index: 9; }
+#rail-actions:has([data-slot="left"] > button:nth-child(7):last-child):has(#rail-market-slot:empty) > #settings { --navigation-index: 9; }
+#rail-actions:has([data-slot="left"] > button:nth-child(7):last-child):has(#rail-market-slot > button) > #settings { --navigation-index: 10; }
+#rail-actions:has([data-slot="left"] > button:nth-child(n+8)):has(#rail-market-slot:empty) > #settings { --navigation-index: 10; }
+#rail-actions:has([data-slot="left"] > button:nth-child(n+8)):has(#rail-market-slot > button) > #settings { --navigation-index: 11; }
+
+@keyframes navigation-rise {
+  from { translate: 0 max(0px, calc(100dvh - env(titlebar-area-height, 34px) - 64px - 100%)); }
+  to { translate: 0 0; }
+}
+
+@keyframes navigation-land {
+  from { translate: 0 -9px; }
+  to { translate: 0 0; }
+}
+
+:root[data-shell-reduce-motion="true"] .rail:not([inert]) #rail-actions,
+:root[data-shell-reduce-motion="true"] .rail:not([inert]) #rail-actions > button,
+:root[data-shell-reduce-motion="true"] .rail:not([inert]) #rail-actions [data-slot="left"] > button,
+:root[data-shell-reduce-motion="true"] .rail:not([inert]) #rail-market-slot > button {
+  animation: none;
+}
+
+:root[data-shell-reduce-motion="true"] .rail-floating-tip {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail:not([inert]) #rail-actions,
+  .rail:not([inert]) #rail-actions > button,
+  .rail:not([inert]) #rail-actions [data-slot="left"] > button,
+  .rail:not([inert]) #rail-market-slot > button {
+    animation: none;
+  }
+
+  .rail-floating-tip {
+    transition: none;
+  }
+}

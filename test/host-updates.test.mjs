@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict'
+import {generateKeyPairSync,sign} from 'node:crypto'
+import test from 'node:test'
+import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,admitHostUpdatePolicy,checkHostRelease,hostReleaseSource,verifyHostRelease}
+  from '../host/host-updates.mjs'
+import {HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
+
+test('host updates require their own signed and compatible Windows installer release',()=>{
+  const pair=generateKeyPairSync('ed25519')
+  const trust=hostReleaseSource({repository:'fixture/desktop',branch:'desktop-release',keyId:'desktop',
+    publicKey:pair.publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64')})
+  const payload={schema:HOST_RELEASE,repository:'fixture/desktop',target:'win32-x64',contract:HOST_CONTRIBUTION,
+    version:'0.1.17',tag:'17os-0.1.17',bytes:100000,sha256:'a'.repeat(64),
+    issuedAt:'2026-12-07T00:00:00Z',expiresAt:'2026-12-08T00:00:00Z'}
+  const now=Date.parse('2026-12-07T01:00:00Z')
+  const seal=(fields,key=pair.privateKey)=>{
+    const data=Buffer.from(JSON.stringify({...payload,...fields}))
+    return Buffer.from(JSON.stringify({keyId:'desktop',schema:HOST_RELEASE,payload:data.toString('base64url'),
+      signature:sign(null,data,key).toString('base64url')}))
+  }
+  assert.equal(verifyHostRelease(seal({}),trust,'0.1.16',now).url,
+    'https://github.com/fixture/desktop/releases/download/17os-0.1.17/17-OS-0.1.17-x64-setup.exe')
+  assert.equal(verifyHostRelease(seal({}),trust,'0.1.17',now).status,'current')
+  assert.throws(()=>verifyHostRelease(seal({},generateKeyPairSync('ed25519').privateKey),trust,'0.1.16',now),/signature/)
+  assert.throws(()=>verifyHostRelease(seal({contract:'other'}),trust,'0.1.16',now),/incompatible/)
+  assert.throws(()=>verifyHostRelease(seal({tag:'..'}),trust,'0.1.16',now),/incompatible/)
+  assert.throws(()=>verifyHostRelease(seal({}),trust,'0.1.16',Date.parse(payload.expiresAt)),/expired/)
+})
+
+test('a portable source verifies a release list and chooses the highest compatible version',()=>{
+  const pair=generateKeyPairSync('ed25519')
+  const trust=hostReleaseSource({schema:HOST_SOURCE,manifestUrl:'https://cloud.example.com/17os/index.json',keyId:'desktop',
+    publicKey:pair.publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64')})
+  const row={version:'0.1.17',url:'https://github.com/owner/releases/releases/download/v1/setup.exe',
+    bytes:100000,sha256:'a'.repeat(64)}
+  const newer={...row,version:'0.1.20',url:'https://downloads.example.com/17os/windows/setup?release=20'}
+  const catalog={schema:HOST_CATALOG,contract:HOST_CONTRIBUTION,target:'win32-x64',
+    issuedAt:'2026-12-07T00:00:00Z',expiresAt:'2026-12-08T00:00:00Z',releases:[newer,row]}
+  const now=Date.parse('2026-12-07T01:00:00Z')
+  function verify(fields,current='0.1.16'){
+    const payload=Buffer.from(JSON.stringify({...catalog,...fields}))
+    const envelope=Buffer.from(JSON.stringify({schema:HOST_CATALOG,keyId:'desktop',payload:payload.toString('base64url'),
+      signature:sign(null,payload,pair.privateKey).toString('base64url')}))
+    return verifyHostRelease(envelope,trust,current,now)
+  }
+  assert.deepEqual(verify({}),{...newer,status:'available'})
+  assert.deepEqual(verify({},'0.1.20'),{status:'current',version:'0.1.20'})
+  assert.throws(()=>verify({releases:[row,row]}),/duplicate/)
+  assert.throws(()=>verify({releases:[{...row,url:'https://127.0.0.1/install'}]}),/invalid/)
+  assert.throws(()=>verify({releases:[{...row,url:row.url+'\n'}]}),/invalid/)
+  assert.throws(()=>verify({releases:[{...row,version:'99999.0.0'}]}),/invalid/)
+  assert.throws(()=>verify({target:'win32-arm64'}),/incompatible/)
+})
+
+test('absent or invalid optional host trust leaves the updater disabled',async()=>{
+  const pair=generateKeyPairSync('ed25519')
+  const key=pair.publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64')
+  const config={schema:HOST_SOURCE,manifestUrl:'https://updates.example.com/host.json',keyId:'desktop',publicKey:key}
+  const policy=raw=>admitHostUpdatePolicy(Buffer.from(JSON.stringify(raw)),[key])
+  assert.deepEqual(policy(null),{source:null,invalid:false})
+  assert.deepEqual(policy(config),{source:null,invalid:true})
+  assert.deepEqual(admitHostUpdatePolicy(Buffer.from('{broken'),[]),{source:null,invalid:true})
+  assert.throws(()=>hostReleaseSource({...config,manifestUrl:'https://admin:pw@updates.example.com/list.json'}),/trust/)
+  assert.deepEqual(await checkHostRelease(null,'0.1.16',()=>{throw Error('unexpected network request')}),{status:'unconfigured'})
+})

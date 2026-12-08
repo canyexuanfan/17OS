@@ -1,0 +1,116 @@
+.dock-tab-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  overflow: auto;
+}
+
+.dock-tab-list button {
+  flex: none;
+  max-width: 15em;
+  height: 23px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  font-size: calc(12 * 1rem / 14);
+  font-weight: 600;
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dock-tab-list button:hover:enabled {
+  background: color-mix(in srgb, var(--raised) 60%, transparent);
+  color: var(--ink);
+}
+
+.dock-tab-list [aria-selected="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: 0 1px 4px rgba(19, 32, 30, 0.08);
+}
+
+.workspace-dock {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.workspace-dock > .dock-pane {
+  position: absolute;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  border-top: 1px solid var(--line);
+}
+
+.dock-panel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  background: color-mix(in srgb, var(--raised) 72%, var(--paper));
+  border-bottom: 1px solid var(--line);
+}
+
+.dock-panel-controls button {
+  min-height: 25px;
+  padding: 2px 9px;
+  font-size: calc(12 * 1rem / 14);
+  border-radius: 6px;
+}
+
+.dock-panel-controls select {
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  font: inherit;
+  font-size: calc(12 * 1rem / 14);
+}
+
+.dock-drag-label {
+  min-width: 0;
+  margin-inline-end: auto;
+  font-size: calc(13 * 1rem / 14);
+  font-weight: 650;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: grab;
+}
+
+.dock-panel-details {
+  overflow: auto;
+  padding: 24px;
+}
+
+@media (max-width: 850px) {
+  .workspace-dock {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+  .workspace-dock > .dock-pane {
+    position: relative;
+    inset: auto !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 220px;
+  }
+}

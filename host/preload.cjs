@@ -1,0 +1,37 @@
+const {contextBridge,ipcRenderer}=require('electron')
+contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
+  about:()=>ipcRenderer.invoke('os:about'),
+  verifiedSkins:()=>ipcRenderer.invoke('os:skin:verified'),
+  syncTitleBar:(color,symbolColor)=>ipcRenderer.invoke('os:window:titlebar',color,symbolColor),
+  pluginContract:()=>ipcRenderer.invoke('os:plugin:contract'),
+  runPluginAction:binding=>ipcRenderer.invoke('os:plugin:frontend-action',binding),
+  readPluginSettings:binding=>ipcRenderer.invoke('os:plugin:settings-read',binding),
+  savePluginSettings:(binding,revision,values)=>ipcRenderer.invoke('os:plugin:settings-save',binding,revision,values),
+  searchPluginService:(packageId,id,query)=>ipcRenderer.invoke('os:plugin:search',packageId,id,query),
+  platformInfo:page=>ipcRenderer.invoke('os:platform:info',page),
+  dockContributions:()=>ipcRenderer.invoke('os:dock:contributions'),
+  onDockChanged:notify=>{
+    const listener=()=>notify()
+    ipcRenderer.on('os:dock:changed',listener)
+    return ()=>ipcRenderer.removeListener('os:dock:changed',listener)
+  },
+  checkHostUpdate:()=>ipcRenderer.invoke('os:host:check-update'),
+  marketUi:()=>ipcRenderer.invoke('os:market:ui'),
+  closeMarketView:token=>ipcRenderer.invoke('os:market:view-close',token),
+  callMarketView:(token,method,args)=>ipcRenderer.invoke('os:market:frame-call',token,method,args),
+  onMarketViewChanged:notify=>{
+    const listener=(_event,available)=>notify(available)
+    ipcRenderer.on('os:market:view-changed',listener)
+    return ()=>ipcRenderer.removeListener('os:market:view-changed',listener)
+  },
+  marketStatus:()=>ipcRenderer.invoke('os:market:status'),
+  catalog:()=>ipcRenderer.invoke('os:market:catalog'),
+  prepare:(action,id)=>ipcRenderer.invoke('os:market:prepare',action,id),
+  inspectCommunity:(url,kind='plugin')=>ipcRenderer.invoke('os:market:community-inspect',url,kind),
+  inspectCommunityListing:(id,kind='plugin')=>ipcRenderer.invoke('os:market:community-listing',id,kind),
+  prepareCommunity:(action,id)=>ipcRenderer.invoke('os:market:community-prepare',action,id),
+  apply:ticket=>ipcRenderer.invoke('os:market:apply',ticket),
+  search:query=>ipcRenderer.invoke('os:market:search',query),
+  cancel:()=>ipcRenderer.invoke('os:market:cancel'),
+  copyText:text=>ipcRenderer.invoke('os:clipboard:write',text),
+}))

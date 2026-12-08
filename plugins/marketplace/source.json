@@ -1,0 +1,16 @@
+{
+  "catalogUrl": "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json",
+  "catalogUrls": [
+    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json",
+    "https://raw.githubusercontent.com/canyexuanfan/17OS/market/catalog.json"
+  ],
+  "packageBaseUrls": [
+    "https://github.com/canyexuanfan/17OS/releases/download/{tag}/"
+  ],
+  "catalogKeys": {
+    "17os-market-202612": "Q/H3gSRJzj0QscAhJQO7xlDCi2t3ht4IzbOk0xwA9Pw="
+  },
+  "trustedPublishers": [
+    "canyexuanfan/17OS"
+  ]
+}
