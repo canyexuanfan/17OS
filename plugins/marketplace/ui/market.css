@@ -57,7 +57,7 @@
   background: var(--raised);
   border-color: var(--line-strong);
   color: var(--accent);
-  box-shadow: 0 2px 10px -2px rgba(19, 32, 30, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 
 .market-kind-tab.is-active:hover:enabled {
@@ -81,7 +81,7 @@
   border-radius: 12px;
   padding: 4px;
   gap: 4px;
-  box-shadow: inset 0 1px 2px rgba(19, 32, 30, 0.04);
+  box-shadow: inset 0 1px 2px var(--line);
 }
 
 .market-tab-btn {
@@ -107,7 +107,7 @@
 .market-tab-btn.is-active {
   background: var(--raised);
   color: var(--ink);
-  box-shadow: 0 2px 8px rgba(19, 32, 30, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 
 .market-tab-btn.is-active:hover:enabled {
@@ -140,15 +140,15 @@
 }
 
 .market-banner-risk {
-  background: color-mix(in srgb, var(--amber-bg, #fdf6e8) 78%, var(--raised));
-  border: 1px solid var(--amber-edge, #e3c486);
-  color: var(--amber-ink, #6b440d);
+  background: color-mix(in srgb, var(--amber-bg) 78%, var(--raised));
+  border: 1px solid var(--amber-edge);
+  color: var(--amber-ink);
   border-radius: 12px;
   padding: 13px 17px;
   margin-bottom: 16px;
   font-size: calc(12.8 * 1rem / 14);
   line-height: 1.58;
-  box-shadow: 0 2px 10px -4px rgba(140, 92, 14, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 
 .market-banner-risk strong {
@@ -208,7 +208,7 @@
 }
 
 .market-search:hover {
-  border-color: rgba(15, 118, 106, 0.32);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line-strong));
 }
 
 .market-toolbar .market-search {
@@ -248,13 +248,13 @@
 .btn-pill.is-active:hover:enabled {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-ink, #fff);
+  color: var(--accent-ink);
 }
 
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-ink, #fff);
+  color: var(--accent-ink);
   font-weight: 620;
   box-shadow: 0 2px 8px -2px var(--accent-glow);
 }
@@ -262,7 +262,7 @@
 .btn-primary:hover:enabled {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-  color: var(--accent-ink, #fff);
+  color: var(--accent-ink);
   box-shadow: 0 4px 12px -2px var(--accent-glow);
 }
 
@@ -389,14 +389,14 @@
 .market-card:focus-visible {
   transform: translateY(-2px);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong));
-  box-shadow: 0 16px 32px -14px rgba(19, 32, 30, 0.14), 0 2px 6px rgba(19, 32, 30, 0.04);
+  box-shadow: var(--shadow-card-hover);
   outline: none;
 }
 
 .market-card.is-active-skin:hover,
 .market-card.is-active-skin:focus-visible {
   border-color: var(--accent);
-  box-shadow: 0 0 0 1.5px var(--accent), 0 16px 32px -14px rgba(19, 32, 30, 0.16);
+  box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-card-hover);
 }
 
 .market-card:hover::before,
@@ -456,7 +456,7 @@
 
 .badge-active-use {
   background: var(--accent);
-  color: var(--accent-ink, #fff);
+  color: var(--accent-ink);
   border-color: var(--accent);
 }
 
@@ -480,9 +480,9 @@
 }
 
 .badge-community-channel {
-  background: color-mix(in srgb, var(--amber-bg, #fbf3e2) 78%, var(--raised));
-  color: var(--amber-ink, #7c5311);
-  border-color: var(--amber-edge, #e4c992);
+  background: color-mix(in srgb, var(--amber-bg) 78%, var(--raised));
+  color: var(--amber-ink);
+  border-color: var(--amber-edge);
 }
 
 .market-ver {
@@ -518,9 +518,9 @@
 }
 
 .market-plugin-emblem.is-community {
-  background: color-mix(in srgb, var(--amber-bg, #fbf3e2) 75%, var(--raised));
-  border-color: var(--amber-edge, #e4c992);
-  color: var(--amber-ink, #7c5311);
+  background: color-mix(in srgb, var(--amber-bg) 75%, var(--raised));
+  border-color: var(--amber-edge);
+  color: var(--amber-ink);
 }
 
 .market-plugin-emblem.is-hero {
@@ -939,7 +939,7 @@
 .market-modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(19, 32, 30, 0.34);
+  background: var(--backdrop);
   backdrop-filter: blur(8px);
   display: flex;
   align-items: center;

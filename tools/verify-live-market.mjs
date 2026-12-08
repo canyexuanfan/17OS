@@ -27,15 +27,28 @@ try{
   assert.equal((await apply(cold,'disable')).search,false)
   assert.equal((await apply(cold,'enable')).search,true)
 
-  const skinIds=['shiqi.skin.warm','shiqi.skin.night']
+  const skinIds=[
+    'shiqi.skin.warm',
+    'shiqi.skin.night',
+    'shiqi.skin.ocean',
+    'shiqi.skin.obsidian',
+    'shiqi.skin.nordic',
+    'shiqi.skin.sakura',
+    'shiqi.skin.forest',
+    'shiqi.skin.amber',
+  ]
   for(const packageId of skinIds){
-    const release=first.skinReleases.find(row=>row.packageId===packageId&&row.supported)
-    assert.ok(release,'missing approved skin release '+packageId)
+    const matches=first.skinReleases.filter(row=>row.packageId===packageId&&row.supported)
+    assert.ok(matches.length>0,'missing approved skin release '+packageId)
+    const release=matches[matches.length-1]
     await apply(market,'install',release.id)
   }
   const skins=await cold.status()
   assert.deepEqual(skins.skins.map(row=>row.packageId).sort(),[...skinIds].sort())
   assert.ok(skins.skins.every(row=>row.enabled))
+  const verifiedList=await cold.verifiedSkins()
+  assert.equal(verifiedList.settled,true)
+  assert.equal(verifiedList.skins.length,skinIds.length)
   const warm=skinIds[0]
   const find=status=>status.skins.find(row=>row.packageId===warm)
   assert.equal(find(await apply(cold,'disable',warm)).enabled,false)

@@ -59,7 +59,7 @@
   border-color: var(--line);
   color: var(--ink);
   font-weight: 650;
-  box-shadow: 0 2px 8px rgba(19, 32, 30, 0.05);
+  box-shadow: var(--shadow-sm);
 }
 
 .setting-nav button[aria-current="page"] svg {
@@ -163,7 +163,7 @@
 .seg-btn.is-active {
   background: var(--raised);
   color: var(--ink);
-  box-shadow: 0 1px 4px rgba(19, 32, 30, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 
 /* Stepper Pill for Font Size */
@@ -198,7 +198,7 @@
   border: 0;
   border-radius: 7px;
   background: var(--raised);
-  box-shadow: 0 1px 2px rgba(19, 32, 30, 0.04);
+  box-shadow: var(--shadow-sm);
   font-size: calc(12.5 * 1rem / 14);
   font-weight: 700;
   color: var(--ink);
@@ -222,7 +222,7 @@
   border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: color-mix(in srgb, var(--ink) 16%, var(--canvas));
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 1px 2px var(--line);
   flex: none;
   transition: background 170ms var(--ease-out), border-color 170ms var(--ease-out);
 }
@@ -239,14 +239,18 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: var(--accent-ink, #ffffff);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
-  transition: translate 170ms var(--ease-out);
+  background: var(--knob);
+  box-shadow: var(--shadow-sm);
+  transition: translate 170ms var(--ease-out), background 170ms var(--ease-out);
 }
 
 .toggle-switch[aria-checked="true"] {
   background: var(--accent);
   border-color: var(--accent);
+}
+
+.toggle-switch[aria-checked="true"]::after {
+  background: var(--accent-ink);
 }
 
 .toggle-switch[aria-checked="true"]:hover:enabled {
@@ -454,14 +458,14 @@
 .btn-accent-solid {
   background: var(--accent);
   border-color: var(--accent);
-  color: var(--accent-ink, #fff);
+  color: var(--accent-ink);
   font-weight: 640;
 }
 
 .btn-accent-solid:hover:enabled {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-  color: var(--accent-ink, #fff);
+  color: var(--accent-ink);
 }
 
 /* About Brand Hero Card */
@@ -474,7 +478,7 @@
   padding: 20px 22px;
   border-radius: var(--radius-md);
   background:
-    radial-gradient(ellipse 65% 90% at 100% 0%, rgba(15, 118, 106, 0.09), transparent 70%),
+    radial-gradient(ellipse 65% 90% at 100% 0%, var(--accent-glow), transparent 70%),
     var(--raised);
   border: 1px solid var(--line);
   box-shadow: var(--shadow-card);
@@ -491,7 +495,7 @@
   width: 46px;
   height: 46px;
   border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(19, 32, 30, 0.1);
+  box-shadow: var(--shadow-card);
 }
 
 .about-brand-title {

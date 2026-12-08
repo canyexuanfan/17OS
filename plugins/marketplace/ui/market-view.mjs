@@ -51,6 +51,129 @@ const DEFAULT_WARM_PALETTE=Object.freeze({
   accent:'#146c62',
 })
 
+const OFFICIAL_SKIN_PRESETS=Object.freeze({
+  'shiqi.skin.warm':{
+    title:'暖白主题',
+    summary:'柔和护眼的纸感暖白与松石青点缀配色，支持浅色与玄墨深色自动切换，适合长时间阅读、写作与代码协作。',
+    overview:[
+      '## 主题风格',
+      '延续十七°OS 标志性的温润纸张质感（`#f6f4ee`）与松石青（`#0f766a`）点缀色，告别纯白强光刺激，在深色模式下自动切换为三级景深玄墨青暗色。',
+      '## 视觉与安全保障',
+      '- **浅/深双模式自适应**：随「自动 / 浅色 / 深色」无缝切换，全套 14 组前景/背景对比度均 ≥ 5.50:1。',
+      '- **零权限纯外观包**：仅携带经 Ed25519 签名的色彩令牌，不运行脚本，不请求任何系统权限。',
+    ].join('\n'),
+    defaultScheme:'light',
+    iconPath:'M12 4v2M12 18v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M4 12h2M18 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+    light:{paper:'#f6f4ee',raised:'#fdfcf9',soft:'#ece8df',ink:'#172624',accent:'#0f766a'},
+    dark:{paper:'#131b1a',raised:'#1b2524',soft:'#0d1312',ink:'#edf3f1',accent:'#45cbb9'},
+  },
+  'shiqi.skin.night':{
+    title:'夜间主题',
+    summary:'专为暗光环境精调的玄墨静夜深色主题，具备「深邃外框 → 低眩光主岛 → 悬浮卡片」三级暗色景深。',
+    overview:[
+      '## 主题风格',
+      '专为深夜编码与暗光专注场景打造：外层窗口采用玄墨沉底（`#0c1111`），主工作区浮岛（`#131a1a`）与交互卡片（`#1b2424`）层层递进，搭配莹润碧玉青强调色（`#3fd0be`），消除纯黑反差眩光。',
+      '## 视觉与安全保障',
+      '- **默认深色优先**：选中后即刻进入护眼夜间模式；支持在「深色（玄墨深夜）」与「浅色（微光暮夜）」两档暗色景深间调节，最低对比度 ≥ 6.64:1。',
+      '- **全局控件同步**：滚动条、浮层阴影、快捷键徽章与已挂载沙箱插件同步进入深色变量体系。',
+    ].join('\n'),
+    defaultScheme:'dark',
+    iconPath:'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
+    light:{paper:'#161f1e',raised:'#1f2a29',soft:'#101716',ink:'#ecf3f1',accent:'#42ccb9'},
+    dark:{paper:'#131a1a',raised:'#1b2424',soft:'#0c1111',ink:'#ebf2f0',accent:'#3fd0be'},
+  },
+  'shiqi.skin.ocean':{
+    title:'深海极光',
+    summary:'深邃北极深海蓝暗夜底色搭配清澈冰川蓝光点缀，冷冽克制、层次分明，适合高专注工程开发。',
+    overview:[
+      '## 主题风格',
+      '灵感源自北极夜空下的深海峡湾：以冷冽深海军蓝（`#0a0f1a` → `#101827` → `#172236`）构建沉静工作台，辅以高辨识度的极光冰川蓝（`#58a6ff`）焦点高光。',
+      '## 视觉与安全保障',
+      '- **默认深色优先**：切换后直接启用深海暗夜配色，全表最低对比度 ≥ 6.63:1，代码与长文本阅读干净利落。',
+      '- **零权限纯外观包**：纯声明式 S17SKN01 签名色彩包，安全轻量。',
+    ].join('\n'),
+    defaultScheme:'dark',
+    iconPath:'M2 15c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-.5M2 19c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-.5M12 3l1.6 3.6L17 8.2l-3.4 1.6L12 13.4l-1.6-3.6L7 8.2l3.4-1.6z',
+    light:{paper:'#141e30',raised:'#1c2940',soft:'#0d1522',ink:'#eaf0fb',accent:'#66b0ff'},
+    dark:{paper:'#101827',raised:'#172236',soft:'#0a0f1a',ink:'#e8eef9',accent:'#58a6ff'},
+  },
+  'shiqi.skin.obsidian':{
+    title:'曜石霓虹',
+    summary:'黑曜石碳黑暗夜基底融合赛博紫晶霓虹高光，极具现代科技感与终端极客氛围。',
+    overview:[
+      '## 主题风格',
+      '采用微带紫调的黑曜石暗色基底（`#0b0a11` → `#12111b` → `#1a1827`），搭配通透灵动的电光紫晶（`#b084ff`）主操作色，让工作台呈现现代 AI 实验室般的锋利质感。',
+      '## 视觉与安全保障',
+      '- **默认深色优先**：全套文字与紫晶按钮均通过严格高对比校验（最低对比度 ≥ 6.90:1），霓虹炫酷却绝不刺眼。',
+      '- **零权限纯外观包**：不运行任何代码，停用后毫秒级无痕恢复默认外观。',
+    ].join('\n'),
+    defaultScheme:'dark',
+    iconPath:'M6 3h12l4 6-10 12L2 9zM2 9h20M12 21L8 9l4-6 4 6z',
+    light:{paper:'#161422',raised:'#201d30',soft:'#0f0e18',ink:'#f0eef9',accent:'#b78eff'},
+    dark:{paper:'#12111b',raised:'#1a1827',soft:'#0b0a11',ink:'#efeef8',accent:'#b084ff'},
+  },
+  'shiqi.skin.nordic':{
+    title:'北欧雾蓝',
+    summary:'斯堪的纳维亚冰川晨雾浅色与峡湾深色双模式主题，干净清爽、现代理性。',
+    overview:[
+      '## 主题风格',
+      '日间模式采用通透清爽的冰川雾蓝白底色（`#f3f7fb`）与深邃皇室蓝强调色（`#1b5bbf`）；深色模式平滑过渡至静谧峡湾夜蓝（`#121a26`），带来极简理性的北欧桌面美学。',
+      '## 视觉与安全保障',
+      '- **浅/深双模式完备**：浅色最低对比度 ≥ 5.99:1，深色最低对比度 ≥ 6.44:1，兼顾白昼明亮办公与夜间沉浸。',
+      '- **零权限纯外观包**：官方根密钥签名核验，即装即享。',
+    ].join('\n'),
+    defaultScheme:'light',
+    iconPath:'M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07M12 8l2 4-2 4-2-4z',
+    light:{paper:'#f3f7fb',raised:'#ffffff',soft:'#e6edf5',ink:'#122033',accent:'#1b5bbf'},
+    dark:{paper:'#121a26',raised:'#1a2535',soft:'#0c121b',ink:'#e8eff8',accent:'#5ca3ff'},
+  },
+  'shiqi.skin.sakura':{
+    title:'樱粉微光',
+    summary:'轻盈温婉的春樱瓷白浅色与晚樱丝绒深色双模式主题，柔和灵动且保持高对比度清晰阅读。',
+    overview:[
+      '## 主题风格',
+      '日间模式以微泛绯粉的春樱薄雾底色（`#fbf5f7`）搭配绛梅红强调色（`#b32d63`），告别传统粉色主题字迹发虚的问题；深色模式切换为丝绒晚樱暗色（`#1c1318`）与柔粉高光（`#f47ca9`）。',
+      '## 视觉与安全保障',
+      '- **高颜值与高可读兼得**：浅色最低对比度 ≥ 6.05:1，深色最低对比度高达 7.31:1（达 WCAG AAA 级水准）。',
+      '- **零权限纯外观包**：纯色彩令牌驱动，所有工作台插件自动联动换色。',
+    ].join('\n'),
+    defaultScheme:'light',
+    iconPath:'M12 7.5a4.5 4.5 0 1 1 4.5 4.5M12 7.5A4.5 4.5 0 1 0 7.5 12M12 7.5V9m-4.5 3a4.5 4.5 0 1 0 4.5 4.5M7.5 12H9m7.5 0a4.5 4.5 0 1 1-4.5 4.5m4.5-4.5H15m-3 4.5V15',
+    light:{paper:'#fbf5f7',raised:'#ffffff',soft:'#f2e6eb',ink:'#2b1520',accent:'#b32d63'},
+    dark:{paper:'#1c1318',raised:'#261a21',soft:'#130c10',ink:'#f6e9ef',accent:'#f47ca9'},
+  },
+  'shiqi.skin.forest':{
+    title:'松林苔影',
+    summary:'汲取雨后冷杉与青苔色泽的自然森系双模式主题，舒缓眼部压力，带来沉静呼吸感。',
+    overview:[
+      '## 主题风格',
+      '日间模式以清润的苔藓雾绿纸面（`#f3f7f2`）配冷杉深绿主色（`#216936`）；深色模式化作幽静夜林（`#111b14`）与新叶翠绿（`#56c977`），非常适合长时间深度写作、调研与思考。',
+      '## 视觉与安全保障',
+      '- **自然护眼高对比**：浅色最低对比度 ≥ 6.12:1，深色最低对比度 ≥ 6.88:1，持久盯屏不易疲倦。',
+      '- **零权限纯外观包**：官方签名校验，随时在「我的皮肤」中一键切换。',
+    ].join('\n'),
+    defaultScheme:'light',
+    iconPath:'M12 3l6 7h-3l4 6h-5v5h-4v-5H5l4-6H6z',
+    light:{paper:'#f3f7f2',raised:'#ffffff',soft:'#e5eee4',ink:'#142417',accent:'#216936'},
+    dark:{paper:'#111b14',raised:'#18261c',soft:'#0b120d',ink:'#e7f2e9',accent:'#56c977'},
+  },
+  'shiqi.skin.amber':{
+    title:'琥珀拿铁',
+    summary:'复古羊皮卷与烘焙浓缩咖啡色调的人文书卷风双模式主题，温暖醇厚、质感十足。',
+    overview:[
+      '## 主题风格',
+      '致敬经典人文杂志与精品手冲咖啡馆的温暖色调：日间模式采用醇厚羊皮纸米色（`#faf4ec`）与焦糖赤陶主色（`#a34711`）；深色模式呈现深烘浓缩咖啡暗色（`#1c1610`）与暖琥珀金（`#f0944d`）。',
+      '## 视觉与安全保障',
+      '- **书卷级阅读舒适度**：大幅减少蓝光比例，浅色最低对比度 ≥ 6.06:1，深色最低对比度高达 7.28:1。',
+      '- **零权限纯外观包**：纯声明式色彩注入，兼顾复古审美与极致流畅度。',
+    ].join('\n'),
+    defaultScheme:'light',
+    iconPath:'M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v7a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8zM6 2v3M10 2v3M14 2v3',
+    light:{paper:'#faf4ec',raised:'#ffffff',soft:'#efe5d8',ink:'#291b10',accent:'#a34711'},
+    dark:{paper:'#1c1610',raised:'#261e17',soft:'#130e0a',ink:'#f5ece2',accent:'#f0944d'},
+  },
+})
+
 function ensureMarketStylesheet(styleUrl){
   const href=styleUrl||'market.css'
   let sheet=document.head.querySelector('link[data-market-style="1"]')
@@ -357,8 +480,16 @@ export function createMarketController({
 
   function groupOfficialItems(releases,state,forSkins){
     const groups=new Map()
-    for(const rel of releases){
-      if(Boolean(isOfficialSkinId(rel.packageId))!==forSkins)continue
+    for(const rawRel of releases){
+      if(Boolean(isOfficialSkinId(rawRel.packageId))!==forSkins)continue
+      const preset=forSkins?OFFICIAL_SKIN_PRESETS[rawRel.packageId]:null
+      const rel=preset?{
+        ...rawRel,
+        title:preset.title,
+        summary:preset.summary,
+        overview:preset.overview,
+        category:'主题外观',
+      }:rawRel
       if(!groups.has(rel.packageId))groups.set(rel.packageId,[])
       groups.get(rel.packageId).push(rel)
     }
@@ -459,8 +590,7 @@ export function createMarketController({
       circle.setAttribute('cy','8')
       circle.setAttribute('r','5.5')
       circle.setAttribute('fill',hex)
-      circle.setAttribute('stroke','#808a87')
-      circle.setAttribute('stroke-opacity','0.35')
+      circle.style.stroke='var(--line-strong)'
       circle.setAttribute('stroke-width','1')
       svg.append(circle)
     })
@@ -1004,10 +1134,10 @@ export function createMarketController({
     svg.setAttribute('aria-hidden','true')
     svg.setAttribute('viewBox','0 0 24 24')
     const skinMode=isSkinMode()
-    const d=pkgId==='shiqi.skin.warm'||pkgId==='default'
+    const d=OFFICIAL_SKIN_PRESETS[pkgId]?.iconPath
+      ?OFFICIAL_SKIN_PRESETS[pkgId].iconPath
+      :pkgId==='default'
       ?'M12 4v2M12 18v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M4 12h2M18 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'
-      :pkgId==='shiqi.skin.night'
-      ?'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'
       :skinMode
       ?'M12 3a9 9 0 1 0 9 9c0-.83-.67-1.5-1.5-1.5H17a2 2 0 0 1-2-2V6.5C15 4.57 13.66 3 12 3zM7.5 10.5h.01M10.5 7.5h.01M7.5 14.5h.01'
       :pkgId==='shiqi.marketplace'
@@ -1310,7 +1440,19 @@ export function createMarketController({
           badges.append(el('span',enabled?'已启用':'已停用','badge-pill badge-installed'))
         }
       }
-      top.append(badges,el('code','v'+latest.version,'market-ver'))
+      const topRight=el('div',undefined,'market-top-right')
+      if(isSkinMode()){
+        const curMode=appearance?.getColorMode?.()||'自动'
+        const preset=OFFICIAL_SKIN_PRESETS[pkgId]
+        const useDark=curMode==='深色'?true:curMode==='浅色'?false:
+          ((verifiedSkin?.defaultScheme??preset?.defaultScheme)==='dark')
+        const pal=verifiedSkin?(useDark?verifiedSkin.dark:verifiedSkin.light)
+          :(preset?(useDark?preset.dark:preset.light):null)
+        const swatch=buildPaletteSwatchSvg(pal)
+        if(swatch)topRight.append(swatch)
+      }
+      topRight.append(el('code','v'+latest.version,'market-ver'))
+      top.append(badges,topRight)
 
       const titleRow=el('div',undefined,'market-title-row')
       const titleCol=el('div',undefined,'market-title-col')
@@ -1697,6 +1839,16 @@ export function createMarketController({
     if(installedVer){
       badges.append(el('span',(enabled?'已启用':'已停用')+' v'+installedVer,'badge-pill badge-installed'))
       if(isUsingSkin)badges.append(el('span','当前使用中','badge-pill badge-active-use'))
+    }
+    if(isSkinMode()){
+      const curMode=appearance?.getColorMode?.()||'自动'
+      const preset=OFFICIAL_SKIN_PRESETS[pkgId]
+      const useDark=curMode==='深色'?true:curMode==='浅色'?false:
+        ((verifiedSkin?.defaultScheme??preset?.defaultScheme)==='dark')
+      const pal=verifiedSkin?(useDark?verifiedSkin.dark:verifiedSkin.light)
+        :(preset?(useDark?preset.dark:preset.light):null)
+      const swatch=buildPaletteSwatchSvg(pal)
+      if(swatch)badges.append(swatch)
     }
     titleWrap.append(
       badges,

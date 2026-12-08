@@ -39,7 +39,7 @@ export async function buildMarketplacePackage({
       version,
       components:[{componentId:'marketplace.view',kind:'app',transport:'none',requestedPermissions:[]}],
     }),
-    compatibility:{hostContract:{min:1,max:1},platforms:['win32-x64']},
+    compatibility:{hostContract:{min:1,max:1},platforms:['darwin-arm64','darwin-x64','linux-arm64','linux-x64','win32-x64']},
     contributions:{tools:[],views:[]},
     extensions:{
       provides:['cards','search'].map(id=>({

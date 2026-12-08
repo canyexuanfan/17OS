@@ -237,6 +237,22 @@ export const SHELL_SKIN_CSS_PROPS=Object.freeze([
   '--accent-glow',
   '--tint',
   '--tint-strong',
+  '--knob',
+  '--tip-bg',
+  '--tip-ink',
+  '--tip-edge',
+  '--backdrop',
+  '--amber-bg',
+  '--amber-edge',
+  '--amber-ink',
+  '--danger-bg',
+  '--danger-edge',
+  '--danger-ink',
+  '--shadow-sm',
+  '--shadow-card',
+  '--shadow-card-hover',
+  '--shadow-island',
+  '--shadow-float',
 ])
 
 export function deriveShellCssVariables(rawPalette){
@@ -267,6 +283,30 @@ export function deriveShellCssVariables(rawPalette){
     '--accent-glow':rgbaFromHex(p.accent,dark?0.26:0.16),
     '--tint':mixHex(p.paper,p.accent,dark?0.20:0.11),
     '--tint-strong':mixHex(p.paper,p.accent,dark?0.32:0.22),
+    '--knob':dark?p.ink:p.raised,
+    '--tip-bg':dark?p.raised:p.ink,
+    '--tip-ink':dark?p.ink:p.raised,
+    '--tip-edge':dark?rgbaFromHex(p.ink,0.24):rgbaFromHex(p.raised,0.16),
+    '--backdrop':dark?'rgba(0, 0, 0, 0.62)':rgbaFromHex(p.ink,0.32),
+    '--amber-bg':mixHex(p.raised,'#f59e0b',dark?0.16:0.11),
+    '--amber-edge':mixHex(p.raised,'#d97706',dark?0.45:0.36),
+    '--amber-ink':dark?mixHex(p.ink,'#fcd34d',0.68):mixHex(p.ink,'#78350f',0.72),
+    '--danger-bg':mixHex(p.raised,'#ef4444',dark?0.16:0.10),
+    '--danger-edge':mixHex(p.raised,'#dc2626',dark?0.45:0.34),
+    '--danger-ink':dark?mixHex(p.ink,'#fca5a5',0.72):mixHex(p.ink,'#7f1d1d',0.74),
+    '--shadow-sm':dark?'0 2px 8px rgba(0, 0, 0, 0.34)':`0 2px 8px ${rgbaFromHex(p.ink,0.06)}`,
+    '--shadow-card':dark
+      ?'0 6px 18px -6px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.26)'
+      :`0 4px 16px -6px ${rgbaFromHex(p.ink,0.06)}, 0 1px 2px ${rgbaFromHex(p.ink,0.03)}`,
+    '--shadow-card-hover':dark
+      ?'0 18px 36px -12px rgba(0, 0, 0, 0.54), 0 2px 8px rgba(0, 0, 0, 0.32)'
+      :`0 16px 32px -14px ${rgbaFromHex(p.ink,0.14)}, 0 2px 6px ${rgbaFromHex(p.ink,0.04)}`,
+    '--shadow-island':dark
+      ?`0 12px 32px -12px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.32), inset 0 1px 0 ${rgbaFromHex(p.ink,0.07)}`
+      :`0 10px 30px -14px ${rgbaFromHex(p.ink,0.1)}, 0 1px 3px ${rgbaFromHex(p.ink,0.04)}, inset 0 1px 0 ${rgbaFromHex(p.raised,0.9)}`,
+    '--shadow-float':dark
+      ?'0 26px 64px -16px rgba(0, 0, 0, 0.64), 0 6px 20px -4px rgba(0, 0, 0, 0.4)'
+      :`0 24px 60px -16px ${rgbaFromHex(p.ink,0.2)}, 0 4px 16px -4px ${rgbaFromHex(p.ink,0.08)}`,
   })
   return Object.freeze({
     scheme:dark?'dark':'light',

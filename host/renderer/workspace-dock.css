@@ -34,7 +34,7 @@
 .dock-tab-list [aria-selected="true"] {
   background: var(--raised);
   color: var(--ink);
-  box-shadow: 0 1px 4px rgba(19, 32, 30, 0.08);
+  box-shadow: var(--shadow-sm);
 }
 
 .workspace-dock {
