@@ -119,7 +119,11 @@ async function buildMacIcon(stageDir, srcPng) {
 }
 
 async function verifyProbeOutput(rawStdout, label) {
-  const line = rawStdout.trim().split(/\r?\n/).filter(Boolean).at(-1) ?? ''
+  const line = rawStdout
+    .trim()
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .find(s => s.startsWith('{') && s.endsWith('}') && s.includes('"slots"')) ?? ''
   const parsed = JSON.parse(line)
   if (!parsed || parsed.settings !== true || parsed.empty !== true || parsed.noNode !== true || !(parsed.slots >= 4)) {
     throw new Error(`Unexpected --probe output for ${label}: ${rawStdout}`)
