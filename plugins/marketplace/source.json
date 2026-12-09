@@ -1,8 +1,8 @@
 {
-  "catalogUrl": "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json",
+  "catalogUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/catalog.json",
   "catalogUrls": [
-    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json",
     "https://raw.githubusercontent.com/canyexuanfan/17OS/market/catalog.json",
+    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json",
     "https://dl.17os.dev/market/catalog.json"
   ],
   "packageBaseUrls": [

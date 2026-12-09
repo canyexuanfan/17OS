@@ -1,8 +1,8 @@
 {
-  "catalogUrl": "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/skin-catalog.json",
+  "catalogUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/skin-catalog.json",
   "catalogUrls": [
-    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/skin-catalog.json",
     "https://raw.githubusercontent.com/canyexuanfan/17OS/market/skin-catalog.json",
+    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/skin-catalog.json",
     "https://dl.17os.dev/market/skin-catalog.json"
   ],
   "packageBaseUrls": [

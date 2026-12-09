@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import {generateKeyPairSync,sign} from 'node:crypto'
 import test from 'node:test'
-import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,hostReleaseSource,verifyHostRelease}
+import {HOST_CATALOG,HOST_RELEASE,HOST_SOURCE,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,hostReleaseSource,openHostReleaseInstaller,verifyHostRelease}
   from '../host/host-updates.mjs'
+import {isTransientNetworkError} from '../plugins/marketplace/community-network.mjs'
+import {formatShellIpcError} from '../host/renderer/ui-text.mjs'
 import {HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
 import {lazyOfficialPluginSources} from '../host/official-plugin-sources.mjs'
 
@@ -141,4 +143,40 @@ test('macOS and Linux host catalogs bind exact target platform-arch and reject c
     assert.equal(verifyHostRelease(envelope,trust,'0.1.21',now,target).version,'0.1.22')
     assert.throws(()=>verifyHostRelease(envelope,trust,'0.1.21',now,'win32-x64'),/incompatible/)
   }
+})
+
+test('updater detects transient TLS disconnect errors, forwards HTTP Range headers, and formats clean localized IPC errors',async()=>{
+  const tlsDisconnect=Object.assign(new TypeError('fetch failed'),{
+    cause:Object.assign(new Error('Client network socket disconnected before secure TLS connection was established'),{code:'ECONNRESET'}),
+  })
+  assert.equal(isTransientNetworkError(tlsDisconnect),true)
+  assert.equal(isTransientNetworkError(new DOMException('aborted','AbortError')),false)
+
+  const friendly=formatShellIpcError(
+    new Error("Error invoking remote method 'os:host:install-update': Error: Client network socket disconnected before secure TLS connection was established"),
+  )
+  assert.doesNotMatch(friendly,/Error invoking remote method/i)
+  assert.match(friendly,/TLS|网络连接/)
+
+  const pair=generateKeyPairSync('ed25519')
+  const key=pair.publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64')
+  const trust=hostReleaseSource({
+    schema:HOST_SOURCE,
+    keyId:'17os-host-202612',
+    publicKey:key,
+    manifestUrl:'https://raw.githubusercontent.com/canyexuanfan/17OS/market/host-win32-x64.json',
+  })
+  let observedRange=''
+  const res=await openHostReleaseInstaller(
+    trust,
+    'https://github.com/canyexuanfan/17OS/releases/download/v0.1.24/17-OS-0.1.24-x64-setup.exe',
+    AbortSignal.timeout(5000),
+    async(_url,init)=>{
+      observedRange=init?.headers?.range||''
+      return new Response('partial-bytes',{status:206,headers:{'content-range':'bytes 1048576-1048588/274484951'}})
+    },
+    {range:'bytes=1048576-'},
+  )
+  assert.equal(observedRange,'bytes=1048576-')
+  assert.equal(res.status,206)
 })

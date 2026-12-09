@@ -1,5 +1,6 @@
 import {shortcutError,shortcutIdentity,shortcutLabel,shortcutPlatform} from './shortcuts.mjs'
 import {deriveShellCssVariables,SHELL_SKIN_CSS_PROPS} from '../../plugins/sdk/skin-contract.mjs'
+import {shellText} from './ui-text.mjs'
 
 export const coreSettingsPages=[
   ['general','常规'],['shortcuts','键盘快捷键'],['storage','存储管理'],['diagnostics','运行状态'],
@@ -400,9 +401,11 @@ export function mountCoreSettings(page,content,view){
 
     let previousOptions
     const populateSkinOptions=skins=>{
+      const builtinPkg=shellText('skin.builtinPackageId')
+      const nonBuiltin=skins.filter(skin=>skin.packageId!==builtinPkg)
       const counts=new Map()
-      for(const {packageId} of skins)counts.set(packageId,(counts.get(packageId)??0)+1)
-      const options=[['default','默认暖白（系统内置）'],...skins.map(skin=>{
+      for(const {packageId} of nonBuiltin)counts.set(packageId,(counts.get(packageId)??0)+1)
+      const options=[['default',shellText('skin.default.label')],...nonBuiltin.map(skin=>{
         const detail=counts.get(skin.packageId)>1?' · '+skin.id:''
         return [skin.ref,`${skin.title}${detail} (${skin.scope==='official'?'官方':'第三方'})`]
       })]
@@ -415,7 +418,7 @@ export function mountCoreSettings(page,content,view){
           return option
         }))
       }
-      select.value=resolveSkin(values['ui.skin'],skins)?.ref??'default'
+      select.value=resolveSkin(values['ui.skin'],nonBuiltin)?.ref??'default'
     }
 
     settingsSkinControl={select,populate:populateSkinOptions}
@@ -426,14 +429,14 @@ export function mountCoreSettings(page,content,view){
 
     select.addEventListener('change',async()=>{
       const chosen=select.value
-      const label=select.selectedOptions[0]?.textContent||'默认暖白'
+      const label=select.selectedOptions[0]?.textContent||shellText('skin.default.short')
       const active=await selectActiveSkin(chosen,view.bridge)
       if(!select.isConnected)return
       populateSkinOptions(verifiedSkinCache)
       status.setAttribute('role','status')
-      status.textContent=chosen==='default'&&active==='default'?'已恢复系统默认暖白外观':
-        active===chosen?'已切换为「'+label+'」':
-        values['ui.highContrast']&&values['ui.skin']===chosen?'已保存选择，增强对比度期间使用默认外观':'未能应用所选皮肤'
+      status.textContent=chosen==='default'&&active==='default'?shellText('skin.default.restored'):
+        active===chosen?shellText('skin.switched',{label}):
+        values['ui.highContrast']&&values['ui.skin']===chosen?shellText('skin.savedHighContrast'):shellText('skin.applyFailed')
     })
 
     refreshers.push(()=>populateSkinOptions(verifiedSkinCache))

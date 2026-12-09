@@ -43,6 +43,7 @@ let sessionSkinTab='official'
 const AUTO_SYNC_TTL_MS=5*60*1000
 
 const isOfficialSkinId=pkgId=>typeof pkgId==='string'&&/^shiqi\.skin\.[a-z0-9][a-z0-9-]{0,47}$/.test(pkgId)
+const BUILTIN_DEFAULT_SKIN_ID='shiqi.skin.warm'
 const DEFAULT_WARM_PALETTE=Object.freeze({
   paper:'#faf9f5',
   raised:'#ffffff',
@@ -51,31 +52,66 @@ const DEFAULT_WARM_PALETTE=Object.freeze({
   accent:'#146c62',
 })
 
+// 集中式界面语言字典（禁止散落硬编码语种文案，为后续多语言插件动态切换提供统一事实源）
+const MARKET_LOCALE_ZH_CN=Object.freeze({
+  'skin.builtin.badge':'系统内置',
+  'skin.builtin.version':'内置',
+  'skin.builtin.publisher':'十七°OS 系统内置',
+  'skin.builtin.title':'宣纸暖白',
+  'skin.builtin.detailHeading':'宣纸暖白（系统内置默认）',
+  'skin.builtin.summary':'十七°OS 系统内置默认主题：温润宣纸暖白底色配松石青点缀，柔和护眼、高可读对比度，无需安装随时一键切回。',
+  'skin.builtin.lead':'十七°OS 原生内置的宣纸暖白与松石青默认配色基线，与官方宣纸暖白主题完全合一，作为所有主题停用或卸载后的安全回退外观。',
+  'skin.builtin.cleanLegacyBtn':'清理旧版重复安装包',
+  'skin.builtin.cleanLegacyTip':'移除旧版单独下载的暖白安装包（不影响系统内置宣纸暖白默认主题）',
+  'skin.activeBadge':'当前使用中',
+  'skin.currentBtn':'当前使用',
+  'skin.currentTip':'当前正在使用此主题皮肤',
+  'skin.switchBtn':'切换使用',
+  'skin.switchTip':'立即切换并应用此主题皮肤配色',
+  'skin.restoreDefaultBtn':'恢复默认',
+  'skin.restoreDefaultTip':'切换回系统内置宣纸暖白默认外观',
+  'skin.switchedBuiltinToast':'皮肤市场：已切换为「宣纸暖白（系统内置）」',
+  'skin.switchedToast':'皮肤市场：已切换主题皮肤为「{title}」',
+  'action.uninstall':'卸载',
+  'action.uninstallOfficialPluginTip':'卸载并移除此官方插件',
+  'action.uninstallMarketSelfTip':'卸载独立插件市场并退回纯极简核心（后续可在设置→关于和更新重新安装）',
+  'action.uninstallCommunityPluginTip':'卸载并移除此第三方插件及本地缓存',
+  'action.uninstallOfficialSkinTip':'卸载此官方皮肤；若当前正在使用将自动恢复系统默认宣纸暖白',
+  'action.uninstallCommunitySkinTip':'卸载此第三方皮肤；若当前正在使用将自动恢复系统默认宣纸暖白',
+  'error.networkDisconnected':'网络连接或 TLS 握手中断，请检查网络或代理设置后重试。',
+})
+
+function marketText(key,vars=null){
+  const raw=MARKET_LOCALE_ZH_CN[key]??key
+  if(!vars)return raw
+  return raw.replace(/\{([A-Za-z0-9_]+)\}/g,(_,k)=>String(vars[k]??''))
+}
+
 const OFFICIAL_SKIN_PRESETS=Object.freeze({
   'shiqi.skin.warm':{
-    title:'暖白主题',
-    summary:'柔和护眼的纸感暖白与松石青点缀配色，支持浅色与玄墨深色自动切换，适合长时间阅读、写作与代码协作。',
+    title:'宣纸暖白',
+    summary:'十七°OS 系统内置默认主题：温润宣纸暖白底色配松石青点缀，支持浅色与玄墨深色自动切换，无需重复安装即可直接使用。',
     overview:[
-      '## 主题风格',
-      '延续十七°OS 标志性的温润纸张质感（`#f6f4ee`）与松石青（`#0f766a`）点缀色，告别纯白强光刺激，在深色模式下自动切换为三级景深玄墨青暗色。',
+      '## 主题色彩与风格',
+      '延续十七°OS 标志性的温润宣纸暖白底色（`#faf9f5` / `#f6f4ee`）与松石青（`#146c62` / `#0f766a`）点缀色，告别纯白强光刺激；与系统内置默认主题完全合一，常驻可用。',
       '## 视觉与安全保障',
-      '- **浅/深双模式自适应**：随「自动 / 浅色 / 深色」无缝切换，全套 14 组前景/背景对比度均 ≥ 5.50:1。',
-      '- **零权限纯外观包**：仅携带经 Ed25519 签名的色彩令牌，不运行脚本，不请求任何系统权限。',
+      '- **系统默认合一常驻**：无需额外下载安装，任何其他皮肤停用或卸载后均自动无感回退至本主题，全套 14 组前景/背景对比度均 ≥ 5.50:1。',
+      '- **零权限纯外观基线**：纯色彩变量驱动，不运行脚本，不请求任何系统权限。',
     ].join('\n'),
     defaultScheme:'light',
     iconPath:'M12 4v2M12 18v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M4 12h2M18 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
-    light:{paper:'#f6f4ee',raised:'#fdfcf9',soft:'#ece8df',ink:'#172624',accent:'#0f766a'},
+    light:{paper:'#faf9f5',raised:'#ffffff',soft:'#f3f2ed',ink:'#172624',accent:'#146c62'},
     dark:{paper:'#131b1a',raised:'#1b2524',soft:'#0d1312',ink:'#edf3f1',accent:'#45cbb9'},
   },
   'shiqi.skin.night':{
-    title:'夜间主题',
-    summary:'专为暗光环境精调的玄墨静夜深色主题，具备「深邃外框 → 低眩光主岛 → 悬浮卡片」三级暗色景深。',
+    title:'玄墨夜青',
+    summary:'深邃玄黑墨底配碧玉夜青点缀，具备「沉墨外框 → 低眩光主岛 → 悬浮卡片」三级暗夜景深，深夜久看不刺眼。',
     overview:[
-      '## 主题风格',
-      '专为深夜编码与暗光专注场景打造：外层窗口采用玄墨沉底（`#0c1111`），主工作区浮岛（`#131a1a`）与交互卡片（`#1b2424`）层层递进，搭配莹润碧玉青强调色（`#3fd0be`），消除纯黑反差眩光。',
+      '## 主题色彩与风格',
+      '专为深夜编码与暗光专注场景打造：外层窗口采用玄墨黑沉底（`#0c1111`），主工作区浮岛（`#131a1a`）与交互卡片（`#1b2424`）层层递进，搭配莹润碧玉夜青强调色（`#3fd0be`），消除纯黑反差眩光。',
       '## 视觉与安全保障',
-      '- **默认深色优先**：选中后即刻进入护眼夜间模式；支持在「深色（玄墨深夜）」与「浅色（微光暮夜）」两档暗色景深间调节，最低对比度 ≥ 6.64:1。',
-      '- **全局控件同步**：滚动条、浮层阴影、快捷键徽章与已挂载沙箱插件同步进入深色变量体系。',
+      '- **默认深色优先**：选中后即刻进入护眼玄墨夜青深色模式；支持在「深色（沉墨深夜）」与「浅色（微光暮青）」两档暗色景深间调节，最低对比度 ≥ 6.64:1。',
+      '- **全局控件同步**：滚动条、开关滑块、悬浮提示与已挂载沙箱插件同步进入 31 项深色变量体系。',
     ].join('\n'),
     defaultScheme:'dark',
     iconPath:'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z',
@@ -105,7 +141,7 @@ const OFFICIAL_SKIN_PRESETS=Object.freeze({
       '采用微带紫调的黑曜石暗色基底（`#0b0a11` → `#12111b` → `#1a1827`），搭配通透灵动的电光紫晶（`#b084ff`）主操作色，让工作台呈现现代 AI 实验室般的锋利质感。',
       '## 视觉与安全保障',
       '- **默认深色优先**：全套文字与紫晶按钮均通过严格高对比校验（最低对比度 ≥ 6.90:1），霓虹炫酷却绝不刺眼。',
-      '- **零权限纯外观包**：不运行任何代码，停用后毫秒级无痕恢复默认外观。',
+      '- **零权限纯外观包**：不运行任何代码，停用或卸载后毫秒级无痕恢复默认外观。',
     ].join('\n'),
     defaultScheme:'dark',
     iconPath:'M6 3h12l4 6-10 12L2 9zM2 9h20M12 21L8 9l4-6 4 6z',
@@ -600,19 +636,21 @@ export function createMarketController({
   function isSkinCurrentlySelected(refOrPkgId,pkgId){
     const curRef=activeSkinRef()
     const curPkg=activeSkinPkg()
-    if(refOrPkgId==='default')return curRef==='default'
+    const curIsBuiltin=curRef==='default'||curPkg===BUILTIN_DEFAULT_SKIN_ID
+    if(refOrPkgId==='default'||refOrPkgId===BUILTIN_DEFAULT_SKIN_ID||pkgId===BUILTIN_DEFAULT_SKIN_ID)return curIsBuiltin
     if(refOrPkgId&&curRef===refOrPkgId)return true
-    return curRef!=='default'&&!refOrPkgId&&curPkg===pkgId
+    return !curIsBuiltin&&!refOrPkgId&&curPkg===pkgId
   }
 
   async function handleSwitchSkin(targetRefOrPkg,displayTitle){
     if(!appearance?.selectActiveSkin)return
-    await appearance.selectActiveSkin(targetRefOrPkg)
+    const normalized=(targetRefOrPkg==='default'||targetRefOrPkg===BUILTIN_DEFAULT_SKIN_ID)?'default':targetRefOrPkg
+    await appearance.selectActiveSkin(normalized)
     await refreshVerifiedSkins()
     if(platform?.record){
-      platform.record(targetRefOrPkg==='default'
-        ?'皮肤市场：已切换为「默认暖白（系统内置）」'
-        :`皮肤市场：已切换主题皮肤为「${displayTitle}」`)
+      platform.record(normalized==='default'
+        ?marketText('skin.switchedBuiltinToast')
+        :marketText('skin.switchedToast',{title:displayTitle}))
     }
     if(isActiveView())render()
   }
@@ -692,11 +730,11 @@ export function createMarketController({
         scope:'builtin',
         packageId:'default',
         ref:'default',
-        title:'默认暖白',
-        summary:'十七°OS 系统内置的纸感暖白与松石青默认配色基线，高可读对比度，随时可一键切回。',
-        version:'内置',
+        title:marketText('skin.builtin.title'),
+        summary:marketText('skin.builtin.summary'),
+        version:marketText('skin.builtin.version'),
         enabled:true,
-        publisherLabel:'十七°OS 系统内置',
+        publisherLabel:marketText('skin.builtin.publisher'),
         licenseType:'proprietary',
         palette:DEFAULT_WARM_PALETTE,
       },
@@ -710,6 +748,7 @@ export function createMarketController({
     const preferDarkNow=appearance?.getColorMode?.()==='深色'
 
     for(const skin of state.skins??[]){
+      if(skin.packageId===BUILTIN_DEFAULT_SKIN_ID)continue
       const versions=officialGroups.get(skin.packageId)??[]
       const latest=versions[0]
       const vEntries=verifiedByPkg.get(skin.packageId)??[]
@@ -828,8 +867,9 @@ export function createMarketController({
       :collectMyPlugins(officialGroups,listed,state)
 
     if(selectedDetail){
-      if(selectedDetail.scope==='builtin'&&selectedDetail.packageId==='default'){
-        renderBuiltinDefaultSkinDetail()
+      if((selectedDetail.scope==='builtin'&&selectedDetail.packageId==='default')||
+         (selectedDetail.scope==='official'&&selectedDetail.packageId===BUILTIN_DEFAULT_SKIN_ID)){
+        renderBuiltinDefaultSkinDetail(state)
         return
       }
       if(selectedDetail.scope==='official'){
@@ -1276,6 +1316,15 @@ export function createMarketController({
         primaryGroup.append(upgBtn)
       }
 
+      const uninstallPluginBtn=button(marketText('action.uninstall'),()=>isCommunity
+        ?requestCommunityAction('uninstall',item.packageId)
+        :requestOfficialAction('uninstall',item.isMarketSelf?null:item.packageId),
+      isCommunity
+        ?marketText('action.uninstallCommunityPluginTip')
+        :(item.isMarketSelf?marketText('action.uninstallMarketSelfTip'):marketText('action.uninstallOfficialPluginTip')))
+      uninstallPluginBtn.className='btn-danger btn-sm'
+      primaryGroup.append(uninstallPluginBtn)
+
       const detailBtn=button('详情 →',()=>openDetail(item.scope,item.packageId),'查看详细介绍、版本回退或移除插件')
       detailBtn.className='btn-sm btn-ghost-detail'
       actions.append(primaryGroup,detailBtn)
@@ -1363,19 +1412,19 @@ export function createMarketController({
         enableBtn.className='btn-primary btn-sm'
         primaryGroup.append(enableBtn)
       }else if(isActive){
-        const curBtn=button('当前使用',()=>{},'当前正在使用此主题皮肤',true)
+        const curBtn=button(marketText('skin.currentBtn'),()=>{},marketText('skin.currentTip'),true)
         curBtn.className='btn-sm'
         primaryGroup.append(curBtn)
         if(!isBuiltin&&!isComposite){
           const disBtn=button('停用',()=>isCommunity
             ?requestCommunityAction('disable',item.packageId)
             :requestOfficialAction('disable',item.packageId),
-          '停用此皮肤并自动恢复系统默认暖白')
+          '停用此皮肤并自动恢复系统默认宣纸暖白')
           disBtn.className='btn-sm'
           primaryGroup.append(disBtn)
         }
       }else{
-        const switchBtn=button('切换使用',()=>void handleSwitchSkin(targetKey,item.title),'立即切换并应用此主题皮肤配色')
+        const switchBtn=button(marketText('skin.switchBtn'),()=>void handleSwitchSkin(targetKey,item.title),marketText('skin.switchTip'))
         switchBtn.className='btn-primary btn-sm'
         primaryGroup.append(switchBtn)
         if(!isBuiltin&&!isComposite){
@@ -1386,6 +1435,14 @@ export function createMarketController({
           disBtn.className='btn-sm'
           primaryGroup.append(disBtn)
         }
+      }
+      if(!isBuiltin&&!isComposite){
+        const uninstallSkinBtn=button(marketText('action.uninstall'),()=>isCommunity
+          ?requestCommunityAction('uninstall',item.packageId)
+          :requestOfficialAction('uninstall',item.packageId),
+        isCommunity?marketText('action.uninstallCommunitySkinTip'):marketText('action.uninstallOfficialSkinTip'))
+        uninstallSkinBtn.className='btn-danger btn-sm'
+        primaryGroup.append(uninstallSkinBtn)
       }
 
       const detailBtn=button(isComposite?'所属插件 →':'详情 →',()=>{
@@ -1416,28 +1473,37 @@ export function createMarketController({
 
       renderedCount++
       const isMarketPkg=pkgId==='shiqi.marketplace'
+      const isBuiltinWarm=isSkinMode()&&pkgId===BUILTIN_DEFAULT_SKIN_ID
       const skin=state.skins?.find(item=>item.packageId===pkgId)
-      const installedVer=isMarketPkg?state.installed?.version:skin?.version
-      const enabled=isMarketPkg?state.enabled:skin?.enabled
-      const hasUpgrade=latest.supported&&installedVer&&compareVersions(latest.version,installedVer)>0
+      const installedVer=isBuiltinWarm?marketText('skin.builtin.version'):(isMarketPkg?state.installed?.version:skin?.version)
+      const enabled=isBuiltinWarm?true:(isMarketPkg?state.enabled:skin?.enabled)
+      const hasUpgrade=!isBuiltinWarm&&latest.supported&&installedVer&&compareVersions(latest.version,installedVer)>0
       const verifiedSkin=isSkinMode()?verifiedSkins.find(v=>v.packageId===pkgId):null
-      const isUsingSkin=isSkinMode()&&enabled&&isSkinCurrentlySelected(verifiedSkin?.ref,pkgId)
+      const isUsingSkin=isSkinMode()&&enabled&&isSkinCurrentlySelected(isBuiltinWarm?'default':verifiedSkin?.ref,pkgId)
 
       const card=el('article',undefined,'market-card'+(isUsingSkin?' is-active-skin':''))
-      attachDetailClick(card,'official',pkgId)
+      attachDetailClick(card,isBuiltinWarm?'builtin':'official',isBuiltinWarm?'default':pkgId)
 
       const upper=el('div',undefined,'market-card-upper')
       const top=el('div',undefined,'market-card-top')
       const badges=el('div',undefined,'market-badges')
-      badges.append(
-        buildLicenseBadge(latest.licenseType,latest.license),
-        el('span',latest.category||('官方'+itemNoun),'badge-pill badge-category'),
-      )
-      if(installedVer){
-        if(isUsingSkin){
-          badges.append(el('span','当前使用中','badge-pill badge-active-use'))
-        }else{
-          badges.append(el('span',enabled?'已启用':'已停用','badge-pill badge-installed'))
+      if(isBuiltinWarm){
+        badges.append(
+          el('span',marketText('skin.builtin.badge'),'badge-pill badge-open'),
+          el('span',latest.category||('官方'+itemNoun),'badge-pill badge-category'),
+        )
+        if(isUsingSkin)badges.append(el('span',marketText('skin.activeBadge'),'badge-pill badge-active-use'))
+      }else{
+        badges.append(
+          buildLicenseBadge(latest.licenseType,latest.license),
+          el('span',latest.category||('官方'+itemNoun),'badge-pill badge-category'),
+        )
+        if(installedVer){
+          if(isUsingSkin){
+            badges.append(el('span',marketText('skin.activeBadge'),'badge-pill badge-active-use'))
+          }else{
+            badges.append(el('span',enabled?'已启用':'已停用','badge-pill badge-installed'))
+          }
         }
       }
       const topRight=el('div',undefined,'market-top-right')
@@ -1446,19 +1512,20 @@ export function createMarketController({
         const preset=OFFICIAL_SKIN_PRESETS[pkgId]
         const useDark=curMode==='深色'?true:curMode==='浅色'?false:
           ((verifiedSkin?.defaultScheme??preset?.defaultScheme)==='dark')
-        const pal=verifiedSkin?(useDark?verifiedSkin.dark:verifiedSkin.light)
-          :(preset?(useDark?preset.dark:preset.light):null)
+        const pal=isBuiltinWarm&&!useDark
+          ?DEFAULT_WARM_PALETTE
+          :(verifiedSkin?(useDark?verifiedSkin.dark:verifiedSkin.light):(preset?(useDark?preset.dark:preset.light):null))
         const swatch=buildPaletteSwatchSvg(pal)
         if(swatch)topRight.append(swatch)
       }
-      topRight.append(el('code','v'+latest.version,'market-ver'))
+      topRight.append(el('code',isBuiltinWarm?marketText('skin.builtin.version'):('v'+latest.version),'market-ver'))
       top.append(badges,topRight)
 
       const titleRow=el('div',undefined,'market-title-row')
       const titleCol=el('div',undefined,'market-title-col')
       const title=el('h2',latest.title,'market-card-title')
       const meta=el('div',undefined,'market-card-meta')
-      meta.append(el('code',pkgId),document.createTextNode(' · 十七°OS 官方'))
+      meta.append(el('code',pkgId),document.createTextNode(isBuiltinWarm?(' · '+marketText('skin.builtin.publisher')):' · 十七°OS 官方'))
       titleCol.append(title,meta)
       titleRow.append(buildPluginEmblem(pkgId,false),titleCol)
 
@@ -1468,7 +1535,17 @@ export function createMarketController({
       const actions=el('div',undefined,'market-card-actions')
       const primaryGroup=el('div',undefined,'market-card-primary-group')
 
-      if(!installedVer){
+      if(isBuiltinWarm){
+        if(isUsingSkin){
+          const curBtn=button(marketText('skin.currentBtn'),()=>{},marketText('skin.currentTip'),true)
+          curBtn.className='btn-sm'
+          primaryGroup.append(curBtn)
+        }else{
+          const switchBtn=button(marketText('skin.switchBtn'),()=>void handleSwitchSkin('default',latest.title),marketText('skin.switchTip'))
+          switchBtn.className='btn-primary btn-sm'
+          primaryGroup.append(switchBtn)
+        }
+      }else if(!installedVer){
         const installBtn=button(latest.supported?'安装 v'+latest.version:'待开放接入',
           ()=>requestOfficialAction('install',latest.id),
           latest.supported?'核验官方签名并安装':'当前版本暂未开放此项',!latest.supported)
@@ -1480,9 +1557,9 @@ export function createMarketController({
         primaryGroup.append(upgBtn)
       }else{
         if(isSkinMode()&&enabled){
-          const switchBtn=button(isUsingSkin?'恢复默认':'切换使用',
+          const switchBtn=button(isUsingSkin?marketText('skin.restoreDefaultBtn'):marketText('skin.switchBtn'),
             ()=>void handleSwitchSkin(isUsingSkin?'default':(verifiedSkin?.ref??pkgId),latest.title),
-            isUsingSkin?'切换回系统内置默认暖白外观':'立即切换并应用此主题皮肤')
+            isUsingSkin?marketText('skin.restoreDefaultTip'):marketText('skin.switchTip'))
           switchBtn.className=isUsingSkin?'btn-sm':'btn-primary btn-sm'
           primaryGroup.append(switchBtn)
         }else if(!isSkinMode()&&enabled&&!isMarketPkg){
@@ -1496,7 +1573,10 @@ export function createMarketController({
         primaryGroup.append(toggleBtn)
       }
 
-      const detailBtn=button('详情'+(versions.length>1?` · ${versions.length}个版本`:'')+' →',()=>openDetail('official',pkgId),'查看详细介绍与历史版本')
+      const detailBtn=button(
+        isBuiltinWarm?'详情 →':('详情'+(versions.length>1?` · ${versions.length}个版本`:'')+' →'),
+        ()=>openDetail(isBuiltinWarm?'builtin':'official',isBuiltinWarm?'default':pkgId),
+        '查看详细介绍与版本信息')
       detailBtn.className='btn-sm btn-ghost-detail'
       actions.append(primaryGroup,detailBtn)
 
@@ -1725,12 +1805,13 @@ export function createMarketController({
     detailKeyCleanup=()=>window.removeEventListener('keydown',onKey,true)
   }
 
-  function renderBuiltinDefaultSkinDetail(){
+  function renderBuiltinDefaultSkinDetail(state){
     attachDetailEscapeHandler()
-    const isUsing=activeSkinRef()==='default'
+    const isUsing=isSkinCurrentlySelected('default',BUILTIN_DEFAULT_SKIN_ID)
+    const legacyWarmInstalled=state?.skins?.find(s=>s.packageId===BUILTIN_DEFAULT_SKIN_ID)
     const root=el('div',undefined,'content market-content market-detail')
     const nav=el('div',undefined,'market-detail-nav')
-    const backBtn=button('← 返回皮肤列表',closeDetail,'返回我的皮肤列表')
+    const backBtn=button('← 返回皮肤列表',closeDetail,'返回皮肤列表')
     backBtn.className='market-back-btn'
     const navRight=el('div',undefined,'market-filter-group')
     navRight.append(el('span','系统内置基线','badge-pill badge-open'))
@@ -1743,24 +1824,30 @@ export function createMarketController({
     const titleWrap=el('div',undefined,'market-detail-title-wrap')
     const badges=el('div',undefined,'market-detail-badges')
     badges.append(
-      el('span','系统内置','badge-pill badge-open'),
-      el('span',isUsing?'当前使用中':'随时可切回','badge-pill '+(isUsing?'badge-active-use':'badge-installed')),
+      el('span',marketText('skin.builtin.badge'),'badge-pill badge-open'),
+      el('span',isUsing?marketText('skin.activeBadge'):'随时可切回','badge-pill '+(isUsing?'badge-active-use':'badge-installed')),
     )
     const swatch=buildPaletteSwatchSvg(DEFAULT_WARM_PALETTE)
     if(swatch)badges.append(swatch)
     titleWrap.append(
       badges,
-      el('h2','默认暖白（系统内置）','market-detail-title'),
-      el('p','十七°OS 原生内置的纸感暖白与松石青配色方案，作为所有主题停用或移除后的安全回退外观。','market-detail-lead'),
+      el('h2',marketText('skin.builtin.detailHeading'),'market-detail-title'),
+      el('p',marketText('skin.builtin.lead'),'market-detail-lead'),
     )
     identity.append(buildPluginEmblem('default',false,true),titleWrap)
     heroTop.append(identity)
 
     const actions=el('div',undefined,'market-detail-actions')
-    const switchBtn=button(isUsing?'当前正在使用':'切换至此默认皮肤',()=>void handleSwitchSkin('default','默认暖白'),
-      isUsing?'当前正在使用系统默认暖白外观':'立即恢复系统内置默认暖白外观',isUsing)
+    const switchBtn=button(isUsing?'当前正在使用':'切换至此默认皮肤',()=>void handleSwitchSkin('default',marketText('skin.builtin.title')),
+      isUsing?marketText('skin.currentTip'):marketText('skin.restoreDefaultTip'),isUsing)
     if(!isUsing)switchBtn.className='btn-primary'
     actions.append(switchBtn)
+    if(legacyWarmInstalled){
+      const cleanBtn=button(marketText('skin.builtin.cleanLegacyBtn'),()=>requestOfficialAction('uninstall',BUILTIN_DEFAULT_SKIN_ID),
+        marketText('skin.builtin.cleanLegacyTip'))
+      cleanBtn.className='btn-danger'
+      actions.append(cleanBtn)
+    }
     hero.append(heroTop,actions)
     root.append(hero)
 
@@ -1770,10 +1857,10 @@ export function createMarketController({
     overviewCard.append(
       el('h3','详细介绍','market-section-title'),
       buildOverviewProse('',[
-        '## 视觉特点',
-        '- 采用柔和护眼的暖白纸张底色（`#faf9f5` / `#f3f2ed`）搭配高对比度墨青文字（`#172624`）与松石青强调色（`#146c62`）。',
-        '## 安全保底机制',
-        '- 系统内置默认外观始终常驻可用，不可停用或卸载。当任何第三方或官方皮肤被停用、卸载或校验异常时，系统会自动无感切回本默认外观。',
+        '## 视觉色彩特点',
+        '- 采用柔和护眼的宣纸暖白底色（`#faf9f5` / `#f3f2ed`）搭配高对比度墨青文字（`#172624`）与松石青强调色（`#146c62`）。',
+        '## 默认合一与安全保底机制',
+        '- 本主题与官方目录中的 `shiqi.skin.warm` 完全合一，由极简核心原生内置、始终常驻可用，无需重复下载安装。当任何其他官方或第三方皮肤被停用、卸载或校验异常时，系统会自动无感切回本默认外观。',
       ]),
     )
     mainCol.append(overviewCard)
@@ -1782,8 +1869,8 @@ export function createMarketController({
     const metaCard=el('section',undefined,'market-section-card')
     metaCard.append(el('h3','皮肤信息','market-section-title'))
     const metaList=el('div',undefined,'market-meta-list')
-    appendMetaRow(metaList,'皮肤标识','default',true)
-    appendMetaRow(metaList,'来源','十七°OS 极简核心内置')
+    appendMetaRow(metaList,'皮肤标识','default / shiqi.skin.warm',true)
+    appendMetaRow(metaList,'来源','十七°OS 极简核心内置（官方默认）')
     const permItem=el('div',undefined,'market-meta-item')
     permItem.append(el('div','所需系统权限','market-meta-label'),buildPermissionStrip([]))
     metaList.append(permItem)
@@ -1792,7 +1879,7 @@ export function createMarketController({
 
     grid.append(mainCol,sideCol)
     root.append(grid)
-    commitShow('皮肤市场 · 默认暖白',root)
+    commitShow('皮肤市场 · '+marketText('skin.builtin.title'),root)
   }
 
   function renderOfficialDetail(versions,state){
@@ -2390,9 +2477,11 @@ export function createMarketController({
 
   function cleanErrorMessage(err){
     const raw=String(err?.message??err??'未知错误')
+      .replace(/^Error invoking remote method '[^']+':\s*/i,'')
     const idx=raw.lastIndexOf('Error: ')
-    const text=idx>=0?raw.slice(idx+7):raw
+    const text=(idx>=0?raw.slice(idx+7):raw).trim()
     const mappings=[
+      [/disconnected before secure TLS|ECONNRESET|socket hang up|ETIMEDOUT|UND_ERR|fetch failed|network socket/i,marketText('error.networkDisconnected')],
       [/confirmation expired/i,'本次确认已过期，请重新点击操作后再确认。'],
       [/package identity/i,'下载到的包内容与签名摘要不一致，已拦截安装。'],
       [/digest changed/i,'包文件校验不一致，可能已被修改，请稍后重试。'],

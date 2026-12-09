@@ -2,6 +2,7 @@ import {createPublicKey,verify} from 'node:crypto'
 import {sha256,verifySignedStatement} from '../sdk/sign.mjs'
 import {verifyArchive} from '../sdk/pack.mjs'
 import {admitAuthorMarketRelease,authorArchiveAssetName,isApprovedPublicHttpsHost} from './author-market-release.mjs'
+import {fetchCommunity,isTransientNetworkError} from './community-network.mjs'
 import {parseCatalogUtcTime} from './market-catalog-time.mjs'
 
 export const MARKETPLACE='shiqi.marketplace'
@@ -86,14 +87,28 @@ export function resolveReleaseAssetUrls(release,assetName,source=null){
   return urls
 }
 
-export async function openApprovedDownload(url,signal,fetcher=fetch,allowedHosts=null){
+export async function openApprovedDownload(url,signal,fetcher=fetchCommunity,allowedHosts=null){
   const hosts=allowedHosts??sourceApprovedHosts(null)
   let next=new URL(url)
   for(let hop=0;hop<=5;hop++){
     signal.throwIfAborted()
     if(next.protocol!=='https:'||next.username||next.password||!hosts.has(next.hostname.toLowerCase())||next.port)
       throw Error('unapproved market source')
-    const response=await fetcher(next.href,{redirect:'manual',credentials:'omit',cache:'no-store',signal})
+    let response,lastErr
+    const maxAttempts=fetcher===fetchCommunity?3:1
+    for(let attempt=1;attempt<=maxAttempts;attempt++){
+      signal.throwIfAborted()
+      try{
+        response=await fetcher(next.href,{redirect:'manual',credentials:'omit',cache:'no-store',signal})
+        lastErr=undefined
+        break
+      }catch(err){
+        lastErr=err
+        if(attempt>=maxAttempts||signal.aborted||!isTransientNetworkError(err))throw err
+        await new Promise(r=>setTimeout(r,300*attempt))
+      }
+    }
+    if(lastErr)throw lastErr
     if(response.status>=300&&response.status<400){
       const location=response.headers.get('location')
       await response.body?.cancel()
@@ -107,7 +122,7 @@ export async function openApprovedDownload(url,signal,fetcher=fetch,allowedHosts
   throw Error('market redirect limit')
 }
 
-export async function download(url,limit,signal,fetcher=fetch,allowedHosts=null){
+export async function download(url,limit,signal,fetcher=fetchCommunity,allowedHosts=null){
   if(!Number.isSafeInteger(limit)||limit<1||limit>MARKETPLACE_ARCHIVE_LIMIT)throw Error('invalid byte budget')
   const response=await openApprovedDownload(url,signal,fetcher,allowedHosts)
   const chunks=[]
@@ -121,13 +136,14 @@ export async function download(url,limit,signal,fetcher=fetch,allowedHosts=null)
   return Buffer.concat(chunks,bytes)
 }
 
-export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=fetch,allowedHosts=null){
+export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=fetchCommunity,allowedHosts=null){
   if(!Array.isArray(urls)||!urls.length)throw Error('market source unavailable')
-  const totalMs=typeof signalOrTimeoutMs==='number'?signalOrTimeoutMs:15000
+  const totalMs=typeof signalOrTimeoutMs==='number'?signalOrTimeoutMs:24000
   const externalSignal=typeof signalOrTimeoutMs==='object'&&signalOrTimeoutMs?signalOrTimeoutMs:null
-  const perAttemptMs=urls.length===1?totalMs:Math.max(4000,Math.floor(totalMs/urls.length))
+  const perAttemptMs=urls.length===1?totalMs:Math.max(8000,Math.floor(totalMs/urls.length))
+  const sequence=fetcher===fetchCommunity&&urls.length>1?[...urls,urls[0]]:urls
   let lastError
-  for(const url of urls){
+  for(const url of sequence){
     externalSignal?.throwIfAborted?.()
     const attemptSignal=externalSignal
       ?AbortSignal.any([externalSignal,AbortSignal.timeout(perAttemptMs)])
@@ -142,7 +158,7 @@ export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=f
   throw lastError??Error('market source unavailable')
 }
 
-export async function fetchVerifiedCatalog(source,timeoutMs,admit=admitCatalog,fetcher=fetch,now=Date.now()){
+export async function fetchVerifiedCatalog(source,timeoutMs,admit=admitCatalog,fetcher=fetchCommunity,now=Date.now()){
   const urls=resolveCatalogUrls(source)
   if(!urls.length)throw Error('market source unavailable')
   const hosts=sourceApprovedHosts(source)

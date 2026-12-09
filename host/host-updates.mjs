@@ -121,9 +121,9 @@ export async function fetchHostReleaseManifest(source,fetcher){
   throw lastError??Error('host release source unavailable')
 }
 
-export function openHostReleaseInstaller(source,url,signal,fetcher){
-  const open=source.schema===HOST_SOURCE?openPublicDownload:openApprovedDownload
-  return open(url,signal,fetcher)
+export function openHostReleaseInstaller(source,url,signal,fetcher,extraHeaders){
+  if(source.schema===HOST_SOURCE)return openPublicDownload(url,signal,fetcher,extraHeaders)
+  return openApprovedDownload(url,signal,fetcher)
 }
 
 export async function checkHostRelease(source,current,fetcher,expectedTarget='win32-x64'){

@@ -348,6 +348,24 @@ function hostInstallerFileName(ver){
   return `17-OS-${ver}-${process.arch==='arm64'?'arm64':'x86_64'}.AppImage`
 }
 let hostUpdating=false
+async function sha256File(filePath,expectedBytes){
+  const file=await open(filePath,'r')
+  try{
+    const hash=createHash('sha256')
+    const buf=Buffer.alloc(256*1024)
+    let total=0
+    while(true){
+      const {bytesRead}=await file.read(buf,0,buf.length,total)
+      if(!bytesRead)break
+      total+=bytesRead
+      if(total>expectedBytes)throw Error('安装包体积超出签名声明上限')
+      hash.update(buf.subarray(0,bytesRead))
+    }
+    return {bytes:total,sha256:hash.digest('hex')}
+  }finally{
+    await file.close()
+  }
+}
 route('os:host:install-update',noArgs,async(_,live)=>{
   if(!app.isPackaged||!HOST_TARGETS.includes(hostTarget))throw Error('当前运行形态不支持在线安装更新')
   if(hostUpdating)throw Error('系统更新已在下载中，请稍候')
@@ -355,7 +373,16 @@ route('os:host:install-update',noArgs,async(_,live)=>{
   if(policy.invalid||!policy.source)throw Error('当前未配置有效的宿主更新签名源')
   hostUpdating=true
   try{
-    const manifest=await fetchHostReleaseManifest(policy.source)
+    const {net}=await import('electron').catch(()=>({}))
+    const chromiumFetcher=typeof net?.fetch==='function'
+      ?(url,init)=>net.fetch(url,init)
+      :undefined
+    let manifest
+    try{
+      manifest=await fetchHostReleaseManifest(policy.source,chromiumFetcher)
+    }catch{
+      manifest=await fetchHostReleaseManifest(policy.source)
+    }
     const release=verifyHostRelease(manifest,policy.source,version,Date.now(),hostTarget)
     if(release.status!=='available')return {status:release.status,version:release.version}
     const updatesDir=join(local,'updates')
@@ -369,28 +396,67 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     const finalInstaller=join(updatesDir,fileName)
     const partFile=finalInstaller+'.'+process.pid+'.part'
     await unlink(partFile).catch(()=>{})
-    const signal=AbortSignal.timeout(180000)
-    const hash=createHash('sha256')
-    let bytes=0
-    const handle=await open(partFile,'wx',0o600)
+    const deadline=Date.now()+240000
+    let bytes=0,completed=false,lastNetErr
+    const handle=await open(partFile,'w+',0o600)
     try{
-      const response=await openHostReleaseInstaller(policy.source,release.url,signal)
-      if(response.status!==200||!response.body){
-        await response.body?.cancel()
-        throw Error('下载更新安装包响应不完整')
+      const stacks=chromiumFetcher?[chromiumFetcher,undefined,chromiumFetcher,undefined,chromiumFetcher,undefined]:[undefined,undefined,undefined,undefined]
+      for(let attempt=0;attempt<stacks.length;attempt++){
+        const remainingMs=deadline-Date.now()
+        if(remainingMs<=5000)throw Error('下载更新安装包超时，请检查网络连接后重试')
+        const attemptSignal=AbortSignal.timeout(Math.min(remainingMs,120000))
+        const rangeHeaders=bytes>0?{range:`bytes=${bytes}-`}:undefined
+        try{
+          const response=await openHostReleaseInstaller(policy.source,release.url,attemptSignal,stacks[attempt],rangeHeaders)
+          const contentRange=response.headers?.get?.('content-range')||''
+          if(bytes>0&&response.status===206&&contentRange.startsWith(`bytes ${bytes}-`)){
+            // Seamless HTTP Range resume from exact byte offset
+          }else if(response.status===200){
+            if(bytes>0){
+              await handle.truncate(0)
+              bytes=0
+            }
+          }else{
+            await response.body?.cancel?.().catch(()=>{})
+            throw Error('下载更新安装包响应不完整')
+          }
+          if(!response.body)throw Error('下载更新安装包响应不完整')
+          for await(const chunk of response.body){
+            attemptSignal.throwIfAborted()
+            const buf=Buffer.from(chunk)
+            if(bytes+buf.length>release.bytes)throw Error('安装包体积超出签名声明上限')
+            await handle.write(buf,0,buf.length,bytes)
+            bytes+=buf.length
+          }
+          if(bytes===release.bytes){
+            completed=true
+            break
+          }
+          lastNetErr=Error('下载连接提前断开')
+        }catch(err){
+          lastNetErr=err
+          if(/超出签名声明上限|校验未通过|被重定向|可用空间不足/.test(String(err?.message||'')))throw err
+          if(attempt+1<stacks.length){
+            await new Promise(r=>setTimeout(r,500*(attempt+1)))
+            continue
+          }
+        }
       }
-      for await(const chunk of response.body){
-        signal.throwIfAborted()
-        bytes+=chunk.byteLength
-        if(bytes>release.bytes)throw Error('安装包体积超出签名声明上限')
-        hash.update(chunk)
-        await handle.writeFile(chunk)
+      if(!completed){
+        const rawMsg=String(lastNetErr?.message||lastNetErr||'')
+        if(/disconnected before secure TLS|ECONNRESET|ETIMEDOUT|socket|fetch failed|提前断开/i.test(rawMsg)){
+          throw Error('下载更新包时网络连接或 TLS 握手中断（已自动重试仍未完成），请检查网络或代理状态后再次点击更新')
+        }
+        throw lastNetErr||Error('下载系统更新失败，请稍后重试')
       }
-      if(bytes!==release.bytes||hash.digest('hex')!==release.sha256)
-        throw Error('安装包 SHA-256 或长度校验未通过，已自动丢弃')
       await handle.sync()
     }finally{
       await handle.close()
+    }
+    const verifiedDisk=await sha256File(partFile,release.bytes)
+    if(verifiedDisk.bytes!==release.bytes||verifiedDisk.sha256!==release.sha256){
+      await unlink(partFile).catch(()=>{})
+      throw Error('安装包 SHA-256 或长度校验未通过，已自动丢弃')
     }
     verifyHostRelease(manifest,policy.source,version,Date.now(),hostTarget)
     await unlink(finalInstaller).catch(()=>{})
@@ -580,12 +646,14 @@ async function openWindow(){
     const inlineImage=scheme==='data:'&&details.resourceType==='image'
     callback({cancel:!shellFile&&!inlineImage&&!marketAsset(details.url)})
   })
+  const winIconPath=fileURLToPath(new URL('./assets/desktop-mark.ico',import.meta.url))
+  const linuxIconPath=fileURLToPath(new URL('./assets/desktop-mark-256.png',import.meta.url))
   const chromeOptions=process.platform==='darwin'
     ?{titleBarStyle:'hidden',trafficLightPosition:{x:12,y:9}}
     :process.platform==='linux'
-    ?{icon:join(dirname(entry),'../assets/desktop-mark-256.png'),titleBarStyle:'hidden',
+    ?{icon:linuxIconPath,titleBarStyle:'hidden',
       titleBarOverlay:{color:'#f3f2ed',symbolColor:'#172624',height:34}}
-    :{icon:join(dirname(entry),'../assets/desktop-mark.ico'),titleBarStyle:'hidden',
+    :{icon:winIconPath,titleBarStyle:'hidden',
       titleBarOverlay:{color:'#f3f2ed',symbolColor:'#172624',height:34}}
   const frame=new BrowserWindow({
     title:'十七°OS',width:1220,height:790,minWidth:680,minHeight:520,
@@ -594,6 +662,19 @@ async function openWindow(){
       nodeIntegration:false,webviewTag:false,webSecurity:true,backgroundThrottling:!args.includes('--hidden')},
   })
   window=frame
+  if(process.platform==='win32'){
+    try{frame.setIcon?.(winIconPath)}catch{}
+    try{
+      const launcherExe=installProgramRoot?join(installProgramRoot,'17OS.exe'):null
+      frame.setAppDetails?.({
+        appId:'Shiqi.17OS',
+        appIconPath:winIconPath,
+        appIconIndex:0,
+        ...(launcherExe?{relaunchCommand:`"${launcherExe}"`}:{}),
+        relaunchDisplayName:'十七°OS',
+      })
+    }catch{}
+  }
   frame.setMenu(null)
   frame.webContents.setWindowOpenHandler(()=>({action:'deny'}))
   frame.webContents.on('will-navigate',event=>event.preventDefault())

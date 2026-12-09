@@ -13,6 +13,7 @@ import {
   verifiedSkinsSnapshot,
 } from './shell-settings.mjs'
 import {mountMarketUpdate} from './about-market-update.mjs'
+import {formatShellIpcError,shellText} from './ui-text.mjs'
 
 const bridge=window.shiqiOS
 const area=document.querySelector('main')
@@ -504,9 +505,9 @@ function showSettings(page,opts={}){
 function mountAboutSettings(content){
   const head=el('div',undefined,'settings-head')
   const headText=el('div')
-  headText.append(el('h2','关于和更新'),el('p','查看当前极简核心版本，或在此独立安装、启用与更新插件市场。','settings-sub'))
+  headText.append(el('h2',shellText('about.title')),el('p',shellText('about.subtitle'),'settings-sub'))
   head.append(headText)
-  content.append(head,message('正在读取版本信息…'))
+  content.append(head,message(shellText('about.loading')))
 
   void bridge.about().then(snapshot=>{
     if(!content.isConnected)return
@@ -528,43 +529,43 @@ function mountAboutSettings(content){
     heroLeft.append(logo,heroInfo)
     hero.append(heroLeft)
 
-    const host=aboutVersionRow('当前系统版本',snapshot.version)
-    const market=aboutVersionRow('插件市场版本',snapshot.marketVersion??'未安装')
+    const host=aboutVersionRow(shellText('about.hostRow'),snapshot.version)
+    const market=aboutVersionRow(shellText('about.marketRow'),snapshot.marketVersion??shellText('about.uninstalled'))
     const updateMessage=message('')
     let actionGroup
-    const check=button('检查系统更新',async()=>{
+    const check=button(shellText('about.checkBtn'),async()=>{
       check.disabled=true
       actionGroup?.remove()
       actionGroup=undefined
-      updateMessage.textContent='正在检查更新…'
+      updateMessage.textContent=shellText('about.checking')
       try{
         const result=await bridge.checkHostUpdate()
-        updateMessage.textContent=result.status==='available'?'发现新版本 v'+result.version+'（已通过 Ed25519 签名目录核验）'
-          :result.status==='current'?'当前已是最新版本。'
-          :result.status==='invalid-configuration'?'更新地址配置有误。':'当前版本暂未配置在线更新地址。'
+        updateMessage.textContent=result.status==='available'?shellText('about.available',{version:result.version})
+          :result.status==='current'?shellText('about.current')
+          :result.status==='invalid-configuration'?shellText('about.invalidConfig'):shellText('about.unconfigured')
         if(content.isConnected&&result.status==='available'){
           actionGroup=el('div',undefined,'about-version-actions')
           if(snapshot.packaged&&bridge.installHostUpdate){
-            const installBtn=button('下载并立即更新',async()=>{
+            const installBtn=button(shellText('about.installBtn'),async()=>{
               if(hostUpdateBusy)return
               hostUpdateBusy=true
               syncRailRunningIndicators()
               installBtn.disabled=true
               check.disabled=true
-              updateMessage.textContent=`正在下载并核验 v${result.version} 安装包（SHA-256），完成后将自动关闭旧版并启动更新向导…`
+              updateMessage.textContent=shellText('about.downloading',{version:result.version})
               try{
                 const res=await bridge.installHostUpdate()
                 if(!content.isConnected)return
                 if(res?.status==='launching'){
-                  updateMessage.textContent=`v${result.version} 校验通过，正在启动更新并平滑退出当前程序…`
+                  updateMessage.textContent=shellText('about.launching',{version:result.version})
                 }else if(res?.status==='mounted'){
-                  updateMessage.textContent=`v${result.version} 校验通过，已在系统中打开安装包（${res.fileName}），完成覆盖即可。`
+                  updateMessage.textContent=shellText('about.mounted',{version:result.version,fileName:res.fileName})
                 }else{
-                  updateMessage.textContent='当前已是最新版本。'
+                  updateMessage.textContent=shellText('about.current')
                 }
               }catch(err){
                 if(content.isConnected){
-                  updateMessage.textContent=String(err?.message||err||'下载系统更新失败，请稍后重试。').replace(/^Error:\s*/,'')
+                  updateMessage.textContent=formatShellIpcError(err,'about.downloadFailed')
                   installBtn.disabled=false
                   check.disabled=false
                 }
@@ -572,22 +573,22 @@ function mountAboutSettings(content){
                 hostUpdateBusy=false
                 syncRailRunningIndicators()
               }
-            },'下载经 Ed25519 与 SHA-256 校验的新版安装包，并自动平滑关闭当前程序完成覆盖更新')
+            },shellText('about.installTip'))
             installBtn.className='btn-accent-solid'
             actionGroup.append(installBtn)
           }
-          const downloadLink=button('复制下载地址',async()=>{
+          const downloadLink=button(shellText('about.copyBtn'),async()=>{
             try{
               await bridge.copyText(result.url)
-              updateMessage.textContent='已复制 '+result.version+' 安装包的下载地址。'
-            }catch{updateMessage.textContent='暂时无法复制下载地址。'}
-          },'复制新版本安装包下载地址')
+              updateMessage.textContent=shellText('about.copied',{version:result.version})
+            }catch{updateMessage.textContent=shellText('about.copyFailed')}
+          },shellText('about.copyTip'))
           actionGroup.append(downloadLink)
           host.line.append(actionGroup)
         }
-      }catch{updateMessage.textContent='检查更新失败，请稍后重试。'}
+      }catch(err){updateMessage.textContent=formatShellIpcError(err,'about.checkFailed')}
       finally{if(!hostUpdateBusy)check.disabled=false}
-    },'从 GitHub 与官网双源检查是否有新的签名核心安装包')
+    },shellText('about.checkTip'))
     host.line.append(check)
     host.row.append(updateMessage)
     closeSettingsMarket=mountMarketUpdate(market,{
@@ -602,5 +603,5 @@ function mountAboutSettings(content){
     const card=el('section',undefined,'section')
     card.append(host.row,market.row)
     content.replaceChildren(head,hero,card)
-  }).catch(()=>{if(content.isConnected)content.replaceChildren(head,message('无法读取版本。',true))})
+  }).catch(()=>{if(content.isConnected)content.replaceChildren(head,message(shellText('about.loadFailed'),true))})
 }

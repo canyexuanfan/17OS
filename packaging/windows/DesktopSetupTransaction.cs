@@ -214,6 +214,7 @@ internal static class DesktopSetupTransaction
         if (installed == null)
         {
             MoveDirectoryWithRetry(stage, root);
+            DesktopSetupShortcuts.RefreshShellBranding(root, false);
             return;
         }
 
@@ -263,6 +264,7 @@ internal static class DesktopSetupTransaction
         if (recovery != null) RemoveRecovery(recovery);
         if (retainOld) RetainPrevious(root, previous);
         else FinishRemoval(root, previous, installed, stagedReceipt.Hash);
+        DesktopSetupShortcuts.RefreshShellBranding(root, false);
     }
 
     private static void Uninstall(string root, string previous)
@@ -385,6 +387,7 @@ internal static class DesktopSetupTransaction
         File.Delete(recovery.Ticket);
         Directory.Delete(recovery.Directory);
         FinishRemoval(root, previous, active, Describe(root, Receipt).Hash);
+        DesktopSetupShortcuts.RefreshShellBranding(root, false);
         return recovery.Inventory.Version;
     }
 

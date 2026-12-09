@@ -43,15 +43,14 @@ const OFFICIAL_METADATA={
     requestedPermissions:[],
   },
   'shiqi.skin.warm':{
-    title:'暖白主题',
-    summary:'柔和护眼的纸感暖白配色，适合日间长时间阅读、写作与代码协作。',
+    title:'宣纸暖白',
+    summary:'十七°OS 系统内置默认主题：温润宣纸暖白底色配松石青点缀，柔和护眼，适合日间长时间阅读、写作与代码协作。',
     overview:[
-      '## 主题特点',
-      '采用十七°OS 标志性的暖白纸张底色与松石青点缀色，降低纯白背景刺眼感，让文字层级清晰温润。',
+      '## 主题色彩与特点',
+      '采用十七°OS 标志性的温润宣纸暖白底色与松石青品牌点缀色，降低纯白背景刺眼感，让文字层级清晰温润，同时作为系统默认安全基线常驻可用。',
       '## 细节与体验',
-      '- **高可读对比度**：所有正文、次级说明与强调按钮均通过对比度自动核验。',
-      '- **零权限纯外观包**：仅包含经过签名的色彩令牌配置，不运行脚本，也不申请任何系统权限。',
-      '- **即时切换**：安装后可在「外观设置」中随时切换启用或移除。',
+      '- **高可读对比度**：所有正文、次级说明与强调按钮均通过 WCAG 2.1 AA 对比度自动核验。',
+      '- **系统内置默认合一**：无需重复下载安装，随时可在「我的皮肤」或「常规外观」一键切回。',
     ].join('\n'),
     licenseType:'proprietary',
     license:null,
@@ -60,15 +59,14 @@ const OFFICIAL_METADATA={
     requestedPermissions:[],
   },
   'shiqi.skin.night':{
-    title:'夜间主题',
-    summary:'专为暗光环境精调的玄墨静夜深色主题，具备「深邃外框 → 低眩光主岛 → 悬浮卡片」三级暗色景深。',
+    title:'玄墨夜青',
+    summary:'深邃玄黑墨底配碧玉夜青点缀，具备「沉墨外框 → 低眩光主岛 → 悬浮卡片」三级暗夜景深，深夜久看不刺眼。',
     overview:[
-      '## 主题特点',
-      '专为夜间与暗光工作环境调校的三级景深暗色主题，外框玄墨沉底、工作区浮岛与悬浮卡片层次分明，避免纯黑高反差光晕感。',
+      '## 主题色彩与特点',
+      '专为夜间与暗光工作环境精调的三级景深深色主题：外框玄墨黑沉底、工作区浮岛与悬浮卡片层次分明，搭配莹润夜青强调色，避免纯黑高反差光晕感。',
       '## 细节与体验',
       '- **默认深色优先**：选中后立即进入深色模式，最低对比度 ≥ 6.64:1。',
       '- **零权限纯外观包**：仅包含经过签名的色彩令牌配置，不申请任何系统权限。',
-      '- **即时切换**：安装后可在「我的皮肤」或「常规外观」中随时切换启用、停用或回退版本。',
     ].join('\n'),
     licenseType:'proprietary',
     license:null,
@@ -210,7 +208,7 @@ const marketSummary=verified=>verified?{version:verified.version,sha256:verified
 function projectOfficialRelease(id,row){
   const meta=OFFICIAL_METADATA[row.packageId]
   const isSkin=isAuthorSkin(row.packageId)
-  const skinName={'shiqi.skin.warm':'暖白主题','shiqi.skin.night':'夜间主题'}[row.packageId]
+  const skinName={'shiqi.skin.warm':'宣纸暖白','shiqi.skin.night':'玄墨夜青'}[row.packageId]
   return {
     id,
     packageId:row.packageId,

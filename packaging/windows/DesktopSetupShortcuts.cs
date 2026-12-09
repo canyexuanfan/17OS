@@ -12,11 +12,14 @@ using Microsoft.Win32;
 internal static class DesktopSetupShortcuts
 {
     internal const string Description = "17 OS";
+    internal const string BrandProductName = "十七°OS";
+    internal const string AppUserModelId = "Shiqi.17OS";
     internal const string LegacyProductDirectory = "17 Desktop";
     private const int PathCapacity = 32768;
     private const uint RawPath = 4;
     private const int LegacyMenu = 4;
     private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Shiqi17OS";
+    private const string MuiCacheKeyPath = @"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
     private const string ChoiceName = "ShortcutChoices";
 
     internal enum State { Missing, Owned, Legacy, Foreign }
@@ -82,8 +85,15 @@ internal static class DesktopSetupShortcuts
             }
             ApplyChoices(desktop, menu, executable, choices, allowLegacy);
             if (verb == "shortcut-apply")
+            {
                 registration.SetValue(ChoiceName, choices | ((choices & 2) != 0 && menuState == State.Legacy ? LegacyMenu : 0),
                     RegistryValueKind.DWord);
+                RefreshShellBranding(root, true);
+            }
+            else if (verb == "shortcut-remove")
+            {
+                ClearShellBrandingCache(root);
+            }
             return 0;
         }
     }
@@ -172,7 +182,7 @@ internal static class DesktopSetupShortcuts
         }
         if (current == State.Foreign)
             throw new IOException("A shortcut with the same name already exists: " + path);
-        if (current == State.Owned) return;
+        if (current == State.Owned && HasExpectedAppUserModelId(path)) return;
         if (!File.Exists(executable))
             throw new IOException("The desktop launcher is missing.");
         string folder = Path.GetDirectoryName(path);
@@ -181,11 +191,12 @@ internal static class DesktopSetupShortcuts
         try
         {
             Write(stage, executable, Description);
-            if (Read(stage, executable, false) != State.Owned)
+            if (Read(stage, executable, false) != State.Owned || !HasExpectedAppUserModelId(stage))
                 throw new IOException("The shortcut could not be verified before publication.");
-            if (current == State.Legacy)
+            if (current == State.Legacy || current == State.Owned)
             {
-                if (Read(path, executable, allowLegacy) != State.Legacy)
+                State observed = Read(path, executable, allowLegacy);
+                if (observed != current)
                     throw new IOException("The old shortcut changed during setup: " + path);
                 File.Replace(stage, path, null);
             }
@@ -224,9 +235,196 @@ internal static class DesktopSetupShortcuts
             link.SetWorkingDirectory(Path.GetDirectoryName(executable));
             link.SetIconLocation(ProductIcon(executable), 0);
             link.SetDescription(description);
+            var store = link as IPropertyStore;
+            if (store != null)
+            {
+                PropertyKey appIdKey = AppUserModelIdKey();
+                PropVariant val = PropVariant.FromString(AppUserModelId);
+                try
+                {
+                    store.SetValue(ref appIdKey, ref val);
+                    store.Commit();
+                }
+                finally { val.Clear(); }
+            }
             ((IPersistFile)link).Save(path, true);
         }
         finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    private static bool HasExpectedAppUserModelId(string path)
+    {
+        var link = (IShellLink)new ShellLink();
+        try
+        {
+            ((IPersistFile)link).Load(path, 0);
+            var store = link as IPropertyStore;
+            if (store == null) return false;
+            PropertyKey appIdKey = AppUserModelIdKey();
+            PropVariant val = new PropVariant();
+            try
+            {
+                store.GetValue(ref appIdKey, out val);
+                return String.Equals(val.AsString(), AppUserModelId, StringComparison.Ordinal);
+            }
+            finally { val.Clear(); }
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+        finally { Marshal.FinalReleaseComObject(link); }
+    }
+
+    internal static void RefreshShellBranding(string root, bool registeredInstall)
+    {
+        if (String.IsNullOrEmpty(root)) return;
+        string launcher = Path.Combine(root, "17OS.exe");
+        string runtime = Path.Combine(root, "runtime", "17OSRuntime.exe");
+        string icon = ProductIcon(launcher);
+        try
+        {
+            using (var hkcu = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
+            {
+                bool isRegisteredRoot = registeredInstall;
+                if (!isRegisteredRoot)
+                {
+                    using (var reg = hkcu.OpenSubKey(Registration, false))
+                    {
+                        string loc = reg == null ? null : reg.GetValue("InstallLocation") as string;
+                        isRegisteredRoot = !String.IsNullOrEmpty(loc) && String.Equals(loc, root, StringComparison.OrdinalIgnoreCase);
+                    }
+                }
+                using (var mui = hkcu.OpenSubKey(MuiCacheKeyPath, true))
+                {
+                    if (mui != null)
+                    {
+                        foreach (string exe in new[] { launcher, runtime })
+                        {
+                            string friendlyKey = exe + ".FriendlyAppName";
+                            string companyKey = exe + ".ApplicationCompany";
+                            bool hasExisting = mui.GetValue(friendlyKey) != null || mui.GetValue(companyKey) != null;
+                            if ((isRegisteredRoot || hasExisting) && File.Exists(exe))
+                            {
+                                mui.SetValue(friendlyKey, BrandProductName, RegistryValueKind.String);
+                                mui.SetValue(companyKey, BrandProductName, RegistryValueKind.String);
+                            }
+                        }
+                    }
+                }
+                if (isRegisteredRoot)
+                {
+                    NotifyShellIconRefresh(launcher, runtime, icon);
+                }
+            }
+        }
+        catch { }
+    }
+
+    internal static void ClearShellBrandingCache(string root)
+    {
+        if (String.IsNullOrEmpty(root)) return;
+        string launcher = Path.Combine(root, "17OS.exe");
+        string runtime = Path.Combine(root, "runtime", "17OSRuntime.exe");
+        try
+        {
+            using (var hkcu = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
+            using (var mui = hkcu.OpenSubKey(MuiCacheKeyPath, true))
+            {
+                if (mui != null)
+                {
+                    foreach (string exe in new[] { launcher, runtime })
+                    {
+                        mui.DeleteValue(exe + ".FriendlyAppName", false);
+                        mui.DeleteValue(exe + ".ApplicationCompany", false);
+                    }
+                }
+            }
+            SHChangeNotify(0x08000000, 0x3000, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch { }
+    }
+
+    private static void NotifyShellIconRefresh(string launcher, string runtime, string icon)
+    {
+        try
+        {
+            foreach (string item in new[] { launcher, runtime, icon })
+            {
+                if (File.Exists(item))
+                {
+                    SHChangeNotify(0x00002000, 0x0005, item, null);
+                }
+            }
+            SHChangeNotify(0x08000000, 0x3000, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch { }
+    }
+
+    private static PropertyKey AppUserModelIdKey()
+    {
+        return new PropertyKey(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern void SHChangeNotify(int wEventId, uint uFlags, string dwItem1, string dwItem2);
+
+    [DllImport("shell32.dll")]
+    private static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant pvar);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PropertyKey
+    {
+        public Guid fmtid;
+        public uint pid;
+        public PropertyKey(Guid fmtid, uint pid)
+        {
+            this.fmtid = fmtid;
+            this.pid = pid;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropVariant
+    {
+        public ushort vt;
+        public ushort wReserved1;
+        public ushort wReserved2;
+        public ushort wReserved3;
+        public IntPtr ptr;
+        public IntPtr reservedData2;
+
+        public static PropVariant FromString(string value)
+        {
+            var pv = new PropVariant();
+            pv.vt = 31; // VT_LPWSTR
+            pv.ptr = Marshal.StringToCoTaskMemUni(value);
+            return pv;
+        }
+
+        public string AsString()
+        {
+            return vt == 31 && ptr != IntPtr.Zero ? Marshal.PtrToStringUni(ptr) : null;
+        }
+
+        public void Clear()
+        {
+            PropVariantClear(ref this);
+        }
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    private interface IPropertyStore
+    {
+        void GetCount(out uint cProps);
+        void GetAt(uint iProp, out PropertyKey pkey);
+        void GetValue(ref PropertyKey key, out PropVariant pv);
+        void SetValue(ref PropertyKey key, ref PropVariant pv);
+        void Commit();
     }
 
     private static FileAttributes? GetAttributes(string path)

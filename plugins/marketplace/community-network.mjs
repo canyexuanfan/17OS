@@ -42,6 +42,12 @@ function publicLookup(hostname,options,callback){
   },callback)
 }
 
+export function isTransientNetworkError(error){
+  if(!error||error.name==='AbortError'||error.name==='TimeoutError')return false
+  const msg=String(error.message||error)+' '+String(error.cause?.message||'')+' '+String(error.code||error.cause?.code||'')
+  return /disconnected before secure TLS|ECONNRESET|EPIPE|ETIMEDOUT|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|socket hang up|network socket disconnected/i.test(msg)
+}
+
 export function fetchCommunity(url,{headers,signal}){
   return new Promise((resolve,reject)=>{
     const target=communityUrl(url)
@@ -55,15 +61,29 @@ export function fetchCommunity(url,{headers,signal}){
   })
 }
 
-export async function openPublicDownload(rawUrl,signal,fetcher=fetchCommunity){
+export async function openPublicDownload(rawUrl,signal,fetcher=fetchCommunity,extraHeaders=null){
   let next=new URL(String(rawUrl).trim())
   for(let hop=0;hop<=4;hop++){
     signal.throwIfAborted()
     if(!communityUrl(next.href))throw Error('invalid https plugin source')
-    const response=await fetcher(next.href,{
-      redirect:'manual',credentials:'omit',cache:'no-store',
-      headers:{accept:'application/json, application/octet-stream, */*'},signal,
-    })
+    let response,lastErr
+    const maxAttempts=fetcher===fetchCommunity?3:1
+    for(let attempt=1;attempt<=maxAttempts;attempt++){
+      signal.throwIfAborted()
+      try{
+        response=await fetcher(next.href,{
+          redirect:'manual',credentials:'omit',cache:'no-store',
+          headers:{accept:'application/json, application/octet-stream, */*',...(extraHeaders??{})},signal,
+        })
+        lastErr=undefined
+        break
+      }catch(err){
+        lastErr=err
+        if(attempt>=maxAttempts||signal.aborted||!isTransientNetworkError(err))throw err
+        await new Promise(r=>setTimeout(r,300*attempt))
+      }
+    }
+    if(lastErr)throw lastErr
     if(response.status>=300&&response.status<400){
       const location=response.headers.get('location')
       await response.body?.cancel()
