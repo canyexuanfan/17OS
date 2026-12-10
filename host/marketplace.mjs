@@ -1,11 +1,13 @@
 import {randomUUID} from 'node:crypto'
 import {compareVersions} from '../plugins/sdk/semver.mjs'
-import {MARKETPLACE,CATALOG_LIMIT,MARKETPLACE_ARCHIVE_LIMIT,acquireMarketplace,admitCatalog,admitMarketplace,
+import {MARKETPLACE,CATALOG_LIMIT,MARKETPLACE_ARCHIVE_LIMIT,OFFICIAL_PLUGIN_ARCHIVE_LIMIT,
+  acquireMarketplace,acquireOfficialPlugin,admitCatalog,admitMarketplace,admitOfficialPluginArchive,
   fetchVerifiedCatalog,resolveCatalogUrls} from '../plugins/marketplace/catalog.mjs'
 import {acquireAndVerifyCommunityPlugin,acquireCommunityRelease,verifyStoredCommunityArchive} from '../plugins/marketplace/community-feed.mjs'
-import {assertAuthorCompatibility,AUTHOR_DECLARATION,AUTHOR_VIEW_PACKAGES} from './plugin-interface.mjs'
+import {assertAuthorCompatibility,inspectAuthorPackage,AUTHOR_DECLARATION,AUTHOR_RUNTIME_ARCHIVE_BYTES,
+  AUTHOR_RUNTIME_DELIVERY,AUTHOR_RUNTIME_PACKAGES,AUTHOR_VIEW_PACKAGES} from './plugin-interface.mjs'
 import {AUTHOR_VIEW_ARCHIVE_BYTES} from '../plugins/sdk/author-contribution.mjs'
-import {OFFICIAL_SKIN,COMMUNITY_SKIN,isAuthorSkin} from '../plugins/marketplace/author-market-release.mjs'
+import {OFFICIAL_PLUGIN,OFFICIAL_SKIN,COMMUNITY_SKIN,isAuthorSkin} from '../plugins/marketplace/author-market-release.mjs'
 import {acquireSkinRelease,readInstalledSkin} from '../plugins/marketplace/skin-release.mjs'
 import {installedDockContributions} from './dock-contributions.mjs'
 import {AUTHOR_SETTINGS_BYTES,validateAuthorSettings} from '../plugins/sdk/author-frontend.mjs'
@@ -170,7 +172,10 @@ const OFFICIAL_METADATA={
   },
 }
 
-function publicCommunityEntry({archiveSignature,previous,uiActivation,uiSettings,...entry}){
+const isDeliveredPluginRecord=record=>record?.delivery===AUTHOR_DECLARATION||
+  record?.delivery===AUTHOR_RUNTIME_DELIVERY||record?.delivery===OFFICIAL_PLUGIN
+
+function publicCommunityEntry({archiveSignature,catalog,previous,uiActivation,uiSettings,...entry}){
   return previous?{...entry,previousVersion:previous.version}:entry
 }
 
@@ -181,7 +186,11 @@ function publicProjection(row,entry){
     const {effect,...action}=row
     return {...action,lease}
   }
-  if(row.kind==='service'||row.kind==='skin')return
+  if(row.kind==='service'||row.kind==='skin'||row.kind==='runtime-capability'||
+    row.kind==='conversation-tab'||row.kind==='artifact'||row.kind==='open-file')return
+  if(row.delivery===AUTHOR_RUNTIME_DELIVERY){
+    return lease?{...row,lease}:undefined
+  }
   if(row.kind==='composer')return lease?{...row,lease}:undefined
   if(row.form||row.actions?.length){
     if(lease)return {...row,lease}
@@ -217,7 +226,7 @@ function projectOfficialRelease(id,row){
     signingKey:row.signingKey,
     packageSha256:row.packageSha256,
     sourceUrl:row.source,
-    supported:row.packageId===MARKETPLACE&&marketInterfaceVersion(row.version)||isSkin,
+    supported:row.packageId===MARKETPLACE?marketInterfaceVersion(row.version):true,
     title:meta?.title??(isSkin?(skinName??('主题外观 · '+row.packageId.slice('shiqi.skin.'.length))):row.packageId),
     summary:meta?.summary??(isSkin?'十七°OS 官方设计的界面配色主题包，零系统权限即可安全切换。':'十七°OS 官方发布与维护的功能扩展插件。'),
     overview:meta?.overview??'',
@@ -329,6 +338,7 @@ export class Marketplace {
     return {revision:state.revision,enabled:state.enabled,installed,previous,marketUiAvailable:Boolean(verified?.uiFiles),
       search:state.enabled&&installed?.search===true,
       skins:this.#publicSkins(plugins.filter(row=>row.delivery===OFFICIAL_SKIN)),
+      officialPlugins:plugins.filter(row=>row.delivery===OFFICIAL_PLUGIN).map(publicCommunityEntry),
       community:plugins.filter(row=>row.delivery!==OFFICIAL_SKIN&&row.delivery!==COMMUNITY_SKIN).map(publicCommunityEntry),
       communitySkins:plugins.filter(row=>row.delivery===COMMUNITY_SKIN).map(publicCommunityEntry),
       ...(includeDirectory?{
@@ -409,7 +419,7 @@ export class Marketplace {
             })
           }
         }catch{/* Tampered or unreadable community skin is automatically withdrawn. */}
-      }else if(record.delivery===AUTHOR_DECLARATION&&this.archives){
+      }else if(isDeliveredPluginRecord(record)&&this.archives){
         try{
           const rows=await this.#authorProjection(record)
           for(const row of rows){
@@ -419,7 +429,7 @@ export class Marketplace {
               packageId:record.packageId,
               version:record.version,
               publisher:record.publisherName||record.publisher,
-              scope:'community',
+              scope:record.delivery===OFFICIAL_PLUGIN?'official':'community',
               ref:skinReference(record.publisher,record.signingKey,record.packageId,row.id),
               id:row.id,
               title:record.title||row.title,
@@ -440,8 +450,8 @@ export class Marketplace {
     const verified=await this.#installedWitness(state.active).catch(()=>null)
     const entries=installedDockContributions({installed:verified?.uiFiles?marketSummary(verified):null,enabled:state.enabled})
     const authors=[...(state.community??[])].reverse()
-      .filter(row=>row.enabled&&row.delivery===AUTHOR_DECLARATION)
-      .slice(0,AUTHOR_VIEW_PACKAGES)
+      .filter(row=>row.enabled&&isDeliveredPluginRecord(row))
+      .slice(0,AUTHOR_VIEW_PACKAGES+AUTHOR_RUNTIME_PACKAGES)
     for(const entry of authors){
       if(!live())return []
       try{
@@ -451,14 +461,100 @@ export class Marketplace {
     if((authors.length||verified)&&(await this.store.read()).revision!==state.revision)return []
     return entries
   }
+  async #inspectStoredPlugin(entry){
+    if(!this.archives)throw Error('插件签名档案库不可用')
+    const byteBudget=entry.delivery===AUTHOR_DECLARATION?AUTHOR_VIEW_ARCHIVE_BYTES:
+      entry.delivery===OFFICIAL_PLUGIN?OFFICIAL_PLUGIN_ARCHIVE_LIMIT:AUTHOR_RUNTIME_ARCHIVE_BYTES
+    const archive=await this.archives.read(entry.sha256,byteBudget)
+    let verified
+    if(entry.delivery===OFFICIAL_PLUGIN){
+      if(typeof entry.catalog!=='string'||typeof entry.archiveSignature!=='string'||
+        !Number.isSafeInteger(entry.installedAt)||entry.installedAt>this.now())
+        throw Error('invalid official plugin witness')
+      const proof=admitCatalog(Buffer.from(entry.catalog,'base64'),this.source,entry.installedAt)
+      const release=proof.entries.get(entry.releaseId)
+      if(!release||release.packageSha256!==entry.sha256)throw Error('installed official plugin is not signed')
+      verified=admitOfficialPluginArchive(release,archive,Buffer.from(entry.archiveSignature,'base64'))
+    }else{
+      verified=verifyStoredCommunityArchive(entry,archive)
+    }
+    const inspected=inspectAuthorPackage(verified)
+    return {verified,contributions:inspected.contributions,runtime:inspected.runtime}
+  }
   async #authorProjection(entry){
-    const archive=await this.archives.read(entry.sha256,AUTHOR_VIEW_ARCHIVE_BYTES)
-    return assertAuthorCompatibility(verifyStoredCommunityArchive(entry,archive))
+    return (await this.#inspectStoredPlugin(entry)).contributions
+  }
+  async activeRuntimeSnapshots(){
+    const state=await this.store.read()
+    const map=new Map()
+    for(const row of state.community??[]){
+      if(row.enabled&&(row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN)&&row.sha256&&row.uiActivation){
+        map.set(row.packageId,{
+          packageId:row.packageId,
+          version:row.version,
+          sha256:row.sha256,
+          activation:row.uiActivation,
+          revision:state.revision,
+        })
+      }
+    }
+    return {revision:state.revision,packages:map}
+  }
+  async resolveRuntimePackage(packageId,live=()=>true){
+    const state=await this.store.read()
+    const entry=state.community?.find(row=>row.packageId===packageId&&row.enabled&&
+      (row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN))
+    if(!entry||!entry.uiActivation)return null
+    const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry)
+    if(!runtime||!live()||(await this.store.read()).revision!==state.revision||!live())return null
+    return {
+      revision:state.revision,
+      packageId:entry.packageId,
+      version:entry.version,
+      title:entry.title||entry.packageId,
+      publisher:verified.publisher,
+      signingKey:verified.signingKey,
+      sha256:entry.sha256,
+      activation:entry.uiActivation,
+      requestedPermissions:verified.requestedPermissions,
+      entries:verified.envelope.entries,
+      contributions,
+      runtime,
+    }
+  }
+  async listRuntimeProviders(capability,live=()=>true){
+    const state=await this.store.read()
+    const candidates=(state.community??[]).filter(row=>row.enabled&&
+      (row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN))
+    const providers=[]
+    for(const entry of candidates){
+      if(!live())return []
+      try{
+        const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry)
+        if(!runtime?.worker)continue
+        for(const item of contributions){
+          if(item.kind==='runtime-capability'&&item.capability===capability){
+            providers.push({
+              packageId:entry.packageId,
+              version:entry.version,
+              publisher:verified.publisher,
+              title:entry.title||entry.packageId,
+              contributionId:item.id,
+              capability:item.capability,
+              scope:item.scope,
+              methods:[...item.methods],
+            })
+          }
+        }
+      }catch{/* Withdrawn or unreadable package never advertises runtime capabilities. */}
+    }
+    if(candidates.length&&(await this.store.read()).revision!==state.revision)return []
+    return providers
   }
   async #frontendGrant(binding,kind,live){
     const view=this.#view
     const state=await this.store.read()
-    const entry=state.community?.find(row=>row.enabled&&row.delivery===AUTHOR_DECLARATION&&
+    const entry=state.community?.find(row=>row.enabled&&isDeliveredPluginRecord(row)&&
       row.sha256===binding.digest&&row.uiActivation===binding.activation)
     if(!entry)throw Error('plugin frontend grant unavailable')
     const projection=await this.#authorProjection(entry)
@@ -504,7 +600,7 @@ export class Marketplace {
     const view=this.#view
     try{
       const state=await this.store.read()
-      const entry=state.community?.find(row=>row.packageId===packageId&&row.enabled&&row.delivery===AUTHOR_DECLARATION)
+      const entry=state.community?.find(row=>row.packageId===packageId&&row.enabled&&isDeliveredPluginRecord(row))
       if(!entry)throw Error('plugin service grant unavailable')
       const service=(await this.#authorProjection(entry)).find(row=>row.kind==='service'&&row.id===id)
       const fresh=async()=>live()&&view===this.#view&&(await this.store.read()).revision===state.revision&&live()&&view===this.#view
@@ -574,6 +670,13 @@ export class Marketplace {
     const release=skinEntry??(state.watermark?.skin&&isAuthorSkin(mainEntry?.packageId)?undefined:mainEntry)
     if(isAuthorSkin(release?.packageId)||isAuthorSkin(typeof releaseId==='string'&&releaseId.split('@',1)[0])){
       return this.#prepareSkin(action,releaseId,release,skinEntry?this.#skinCatalog:this.#catalog,Boolean(skinEntry),state,view)
+    }
+    const officialPkgTarget=action==='install'
+      ?(release?.packageId&&release.packageId!==MARKETPLACE?release.packageId:null)
+      :(typeof releaseId==='string'&&releaseId!==MARKETPLACE&&
+        (state.community??[]).some(r=>r.packageId===releaseId&&r.delivery===OFFICIAL_PLUGIN)?releaseId:null)
+    if(officialPkgTarget){
+      return this.#prepareOfficialPlugin(action,releaseId,release,officialPkgTarget,state,view)
     }
     const [current,previous]=await Promise.all([
       this.#installedWitness(state.active),this.#installedWitness(state.previous),
@@ -677,6 +780,111 @@ export class Marketplace {
     return records
   }
 
+  #prepareOfficialPlugin(action,releaseId,release,packageId,state,view){
+    if(!this.archives)throw Error('官方插件签名档案库不可用')
+    const current=state.community?.find(record=>record.packageId===packageId&&record.delivery===OFFICIAL_PLUGIN)
+    let nextVersion=current?.version??null
+    let pluginMeta=current?publicCommunityEntry(current):null
+    if(action==='install'){
+      if(!release||!this.#catalog||this.now()>=this.#catalog.expires||release.authorPublisher!=='shiqi')
+        throw Error('official plugin release unavailable')
+      if(current&&(compareVersions(release.version,current.version)<=0||
+        release.signingKey!==current.signingKey||release.authorPublisher!==current.publisher))
+        throw Error('official plugin release is not an upgrade by the installed publisher')
+      nextVersion=release.version
+      pluginMeta=projectOfficialRelease(releaseId,release)
+    }else if(!current){
+      throw Error('official plugin is not installed')
+    }else if(action==='rollback'){
+      if(!current.previous)throw Error('no verified official plugin rollback')
+      if(current.previous.signingKey!==current.signingKey||current.previous.publisher!==current.publisher||
+        compareVersions(current.previous.version,current.version)>=0)
+        throw Error('official plugin rollback identity changed')
+      nextVersion=current.previous.version
+    }else if(action==='uninstall'){
+      nextVersion=null
+    }else if(action!==(current.enabled?'disable':'enable')){
+      throw Error('invalid official plugin lifecycle action')
+    }
+    const id=randomUUID()
+    this.#plan={id,scope:'official-plugin',action,releaseId,packageId,catalog:this.#catalog,view,
+      revision:state.revision,expires:this.now()+60000}
+    return {
+      id,
+      scope:'official',
+      action:action==='install'&&current?'upgrade':action,
+      packageId,
+      before:current?.version??null,
+      after:nextVersion,
+      plugin:pluginMeta,
+    }
+  }
+
+  async #commitOfficialPlugin(plan,state,obsolete,onStaged){
+    const records=[...(state.community??[])]
+    const index=records.findIndex(record=>record.packageId===plan.packageId&&record.delivery===OFFICIAL_PLUGIN)
+    const current=records[index]
+    if(plan.action==='install'){
+      const catalog=plan.catalog
+      if(!catalog||catalog!==this.#catalog||!matchesWatermark(catalog,state.watermark)||this.now()>=catalog.expires)
+        throw Error('catalog changed before official plugin install')
+      const release=catalog.entries.get(plan.releaseId)
+      const {archive,signature,verified}=await acquireOfficialPlugin(release,AbortSignal.timeout(30000),this.fetcher,this.source)
+      inspectAuthorPackage(verified)
+      const installedAt=this.now()
+      if(installedAt>=catalog.expires)throw Error('catalog expired during official plugin install')
+      if(await this.archives.put(verified.sha256,archive))onStaged(verified.sha256)
+      const meta=projectOfficialRelease(plan.releaseId,release)
+      const {previous,uiSettings,...installedWitness}=current??{}
+      if(previous?.sha256)obsolete.push(previous.sha256)
+      const record={
+        packageId:plan.packageId,
+        version:release.version,
+        publisher:verified.publisher,
+        publisherName:verified.publisherName,
+        signingKey:release.signingKey,
+        sourceUrl:release.source,
+        licenseType:meta.licenseType,
+        license:meta.license,
+        repositoryUrl:meta.repositoryUrl,
+        category:meta.category,
+        title:meta.title,
+        summary:meta.summary,
+        ...(meta.overview?{overview:meta.overview}:{}),
+        requestedPermissions:verified.requestedPermissions,
+        delivery:OFFICIAL_PLUGIN,
+        releaseId:plan.releaseId,
+        sha256:verified.sha256,
+        catalog:catalog.bytes.toString('base64'),
+        archiveSignature:signature.toString('base64'),
+        uiActivation:randomUUID(),
+        installedAt,
+        enabled:current?.enabled??true,
+        ...(installedWitness.archiveSignature?{previous:installedWitness}:{}),
+        ...(uiSettings&&installedWitness.publisher===verified.publisher?{uiSettings}:{}),
+      }
+      if(index>=0)records[index]=record
+      else records.unshift(record)
+    }else if(plan.action==='rollback'){
+      await this.#inspectStoredPlugin(current.previous)
+      if(current.sha256)obsolete.push(current.sha256)
+      records[index]={
+        ...current.previous,
+        enabled:current.enabled,
+        uiActivation:randomUUID(),
+        ...(current.uiSettings&&current.publisher===current.previous.publisher?{uiSettings:current.uiSettings}:{}),
+      }
+    }else if(plan.action==='uninstall'){
+      if(current.sha256)obsolete.push(current.sha256)
+      if(current.previous?.sha256)obsolete.push(current.previous.sha256)
+      records.splice(index,1)
+    }else{
+      if(plan.action==='enable')await this.#inspectStoredPlugin(current)
+      records[index]={...current,enabled:plan.action==='enable',uiActivation:randomUUID()}
+    }
+    return records
+  }
+
   async inspectCommunity(sourceUrl,live=()=>true,expectedKind='plugin'){
     return this.#inspectCommunity(signal=>acquireAndVerifyCommunityPlugin(sourceUrl,signal,this.fetcher),live,expectedKind)
   }
@@ -707,12 +915,18 @@ export class Marketplace {
         throw Error('这是一个外观皮肤包，请切换到上方的「皮肤市场」进行安装。')
       }
       const contributions=isSkinCandidate&&!envelope.contributionBytes?[]:assertAuthorCompatibility({...candidate,envelope})
+      const isRuntimeCandidate=!isSkinCandidate&&Boolean(envelope.runtimeBytes)
       const list=state.community??[]
-      if(!isSkinCandidate&&contributions.length&&list.filter(item=>item.packageId!==candidate.packageId&&item.delivery===AUTHOR_DECLARATION)
-        .length>=AUTHOR_VIEW_PACKAGES)throw Error('已达到文本视图插件上限')
+      if(!isSkinCandidate&&!isRuntimeCandidate&&contributions.length&&
+        list.filter(item=>item.packageId!==candidate.packageId&&item.delivery===AUTHOR_DECLARATION)
+          .length>=AUTHOR_VIEW_PACKAGES)throw Error('已达到文本视图插件上限')
+      if(isRuntimeCandidate&&
+        list.filter(item=>item.packageId!==candidate.packageId&&item.delivery===AUTHOR_RUNTIME_DELIVERY)
+          .length>=AUTHOR_RUNTIME_PACKAGES)throw Error('已达到运行时插件安装上限')
       const existing=list.find(item=>item.packageId===candidate.packageId)
       if(existing){
-        if(existing.delivery===OFFICIAL_SKIN)throw Error('第三方包不可覆盖官方皮肤包')
+        if(existing.delivery===OFFICIAL_SKIN||existing.delivery===OFFICIAL_PLUGIN)
+          throw Error('第三方包不可覆盖官方签名包')
         if((existing.delivery===COMMUNITY_SKIN)!==isSkinCandidate)
           throw Error('该包名已在另一分类中注册，插件与皮肤不可混用同一包 ID')
         if(existing.signingKey!==candidate.signingKey)
@@ -725,8 +939,10 @@ export class Marketplace {
         if(order===0&&existing.sha256!==candidate.sha256)throw Error('同版签名包的摘要与原登记不同')
       }
       const action=existing?'upgrade':'install'
+      const prevPerms=new Set(existing?.requestedPermissions??[])
+      const addedPermissions=(candidate.requestedPermissions??[]).filter(p=>!prevPerms.has(p))
       const id=randomUUID()
-      const delivery=isSkinCandidate?COMMUNITY_SKIN:(contributions.length?AUTHOR_DECLARATION:'stored')
+      const delivery=isSkinCandidate?COMMUNITY_SKIN:(isRuntimeCandidate?AUTHOR_RUNTIME_DELIVERY:(contributions.length?AUTHOR_DECLARATION:'stored'))
       this.#plan={id,scope:'community',artifactKind:isSkinCandidate?'skin':'plugin',action,candidate,envelope,view,
         revision:state.revision,expires:this.now()+60000,delivery}
       return {
@@ -737,6 +953,7 @@ export class Marketplace {
         packageId:candidate.packageId,
         before:existing?.version??null,
         after:candidate.version,
+        ...(addedPermissions.length?{addedPermissions}:{}),
         plugin:candidate,
       }
     }finally{this.#busy=false}
@@ -750,6 +967,9 @@ export class Marketplace {
     if(view!==this.#view)throw Error('market view closed')
     const existing=(state.community??[]).find(item=>item.packageId===packageId)
     if(!existing||existing.delivery===OFFICIAL_SKIN)throw Error('community plugin not found')
+    if(existing.delivery===OFFICIAL_PLUGIN){
+      return this.#prepareOfficialPlugin(action,packageId,undefined,packageId,state,view)
+    }
     if((action==='enable'&&existing.enabled)||(action==='disable'&&!existing.enabled))
       throw Error('invalid community lifecycle state')
     if(action==='rollback'&&!existing.previous)throw Error('没有可回滚的已签名插件版本')
@@ -782,6 +1002,8 @@ export class Marketplace {
       let next={...state,revision:state.revision+1}
       if(plan.scope==='skin'){
         next={...next,community:await this.#commitSkin(plan,state)}
+      }else if(plan.scope==='official-plugin'){
+        next={...next,community:await this.#commitOfficialPlugin(plan,state,obsolete,digest=>{stagedDigest=digest})}
       }else if(plan.scope==='community'){
         const list=[...(state.community??[])]
         if(plan.action==='install'||plan.action==='upgrade'){

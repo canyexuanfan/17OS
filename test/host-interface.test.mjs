@@ -8,6 +8,7 @@ import {admitAuthorContributions,AUTHOR_CONTRIBUTION_BYTES,AUTHOR_CONTRIBUTION_F
   from '../plugins/sdk/author-contribution.mjs'
 import {canonicalJson,sha256} from '../plugins/sdk/sign.mjs'
 import {admitAuthorFrontend,AUTHOR_FRONTEND,AUTHOR_FRONTEND_FILE} from '../plugins/sdk/author-frontend.mjs'
+import {AUTHOR_RUNTIME_DELIVERY,AUTHOR_RUNTIME_FILE,AUTHOR_RUNTIME_SCHEMA} from '../plugins/sdk/author-runtime.mjs'
 
 const owner={packageId:'example/notes',requestedPermissions:['files.read']}
 const panel={contract:HOST_CONTRIBUTION,id:'notes.panel',family:'view',point:'panel',scope:'user',required:true,permissions:[]}
@@ -58,19 +59,39 @@ test('author negotiation is atomic, fail-closed and side-effect free',()=>{
 })
 
 test('host discovery advertises only the implemented delivery and cannot authorize an author package',()=>{
+  const runtimeViews=[
+    ...['panel','rail','global-tab','settings'].map(point=>({family:'view',point,scope:'user',delivery:AUTHOR_RUNTIME_DELIVERY})),
+    {family:'view',point:'composer',scope:'session',delivery:AUTHOR_RUNTIME_DELIVERY},
+    {family:'view',point:'conversation-tab',scope:'session',delivery:AUTHOR_RUNTIME_DELIVERY},
+    {family:'view',point:'artifact',scope:'session',delivery:AUTHOR_RUNTIME_DELIVERY},
+    {family:'view',point:'open-file',scope:'workspace',delivery:AUTHOR_RUNTIME_DELIVERY},
+  ]
+  const runtimeCaps=[
+    ...Object.entries(CONTRIBUTION_RULES.provider)
+      .filter(([point])=>point!=='market')
+      .flatMap(([point,scopes])=>scopes.map(scope=>({family:'provider',point,scope,delivery:AUTHOR_RUNTIME_DELIVERY}))),
+    ...Object.entries(CONTRIBUTION_RULES.service)
+      .flatMap(([point,scopes])=>scopes.map(scope=>({family:'service',point,scope,delivery:AUTHOR_RUNTIME_DELIVERY}))),
+  ]
   assert.deepEqual(pluginInterface,{contract:HOST_CONTRIBUTION,authorEntry:AUTHOR_CONTRIBUTION_FILE,
     frontend:{contract:AUTHOR_FRONTEND,entry:AUTHOR_FRONTEND_FILE},
+    runtime:{contract:AUTHOR_RUNTIME_SCHEMA,entry:AUTHOR_RUNTIME_FILE},
     supported:[{family:'view',point:'panel',scope:'user',delivery:'marketplace-declaration'},
       ...['panel','rail','global-tab','settings'].map(point=>({family:'view',point,scope:'user',delivery:'author-text-view'})),
       {family:'view',point:'composer',scope:'session',delivery:'author-text-view'},
       ...['command','search','notification'].map(point=>({family:'action',point,scope:'user',delivery:AUTHOR_FRONTEND})),
       ...['form','skin'].map(point=>({family:'declaration',point,scope:'user',delivery:AUTHOR_FRONTEND})),
-      {family:'service',point:'service',scope:'user',delivery:'author-search-service'}]})
+      {family:'service',point:'service',scope:'user',delivery:'author-search-service'},
+      ...runtimeViews,
+      ...runtimeCaps]})
   const address={family:'view',point:'panel'}
   const marketplace=(value,scope)=>supportsContribution(value,scope,'marketplace-declaration')
   const author=(value,scope)=>supportsContribution(value,scope,'author-plugin')
+  const runtime=(value,scope)=>supportsContribution(value,scope,AUTHOR_RUNTIME_DELIVERY)
   assert.equal(marketplace(address,'user'),true)
   assert.equal(marketplace(address,'workspace'),false)
+  assert.equal(runtime(address,'user'),true)
+  assert.equal(runtime({family:'provider',point:'market'},'user'),false)
   assert.equal(author(address,'user'),false)
   assert.equal(admit([panel],author).status,'required-unavailable')
   const market={enabled:true,installed:{version:'2.0.0',search:true}}

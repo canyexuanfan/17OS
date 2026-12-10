@@ -1,13 +1,18 @@
 import {createPublicKey,verify} from 'node:crypto'
+import {effectivePermissions} from '../sdk/schema.mjs'
+import {AUTHOR_CONTRIBUTION_FILE,AUTHOR_SEARCH_FILE,AUTHOR_VIEW_FILE} from '../sdk/author-contribution.mjs'
+import {AUTHOR_FRONTEND_FILE} from '../sdk/author-frontend.mjs'
+import {AUTHOR_RUNTIME_ARCHIVE_BYTES,AUTHOR_RUNTIME_FILE} from '../sdk/author-runtime.mjs'
 import {sha256,verifySignedStatement} from '../sdk/sign.mjs'
 import {verifyArchive} from '../sdk/pack.mjs'
-import {admitAuthorMarketRelease,authorArchiveAssetName,isApprovedPublicHttpsHost} from './author-market-release.mjs'
+import {admitAuthorMarketRelease,authorArchiveAssetName,isApprovedPublicHttpsHost,isAuthorSkin} from './author-market-release.mjs'
 import {fetchCommunity,isTransientNetworkError} from './community-network.mjs'
 import {parseCatalogUtcTime} from './market-catalog-time.mjs'
 
 export const MARKETPLACE='shiqi.marketplace'
 export const CATALOG_LIMIT=64*1024
 export const MARKETPLACE_ARCHIVE_LIMIT=256*1024
+export const OFFICIAL_PLUGIN_ARCHIVE_LIMIT=AUTHOR_RUNTIME_ARCHIVE_BYTES
 export const MARKETPLACE_UI_ENTRY='ui/market-view.mjs'
 export const MARKETPLACE_STYLE_ENTRY='ui/market.css'
 const MARKETPLACE_ALLOWED_FILES=new Set(['PLUGIN.md','README.md',MARKETPLACE_UI_ENTRY,MARKETPLACE_STYLE_ENTRY])
@@ -122,8 +127,8 @@ export async function openApprovedDownload(url,signal,fetcher=fetchCommunity,all
   throw Error('market redirect limit')
 }
 
-export async function download(url,limit,signal,fetcher=fetchCommunity,allowedHosts=null){
-  if(!Number.isSafeInteger(limit)||limit<1||limit>MARKETPLACE_ARCHIVE_LIMIT)throw Error('invalid byte budget')
+export async function download(url,limit,signal,fetcher=fetchCommunity,allowedHosts=null,maxBudget=MARKETPLACE_ARCHIVE_LIMIT){
+  if(!Number.isSafeInteger(limit)||limit<1||limit>maxBudget)throw Error('invalid byte budget')
   const response=await openApprovedDownload(url,signal,fetcher,allowedHosts)
   const chunks=[]
   let bytes=0
@@ -136,7 +141,7 @@ export async function download(url,limit,signal,fetcher=fetchCommunity,allowedHo
   return Buffer.concat(chunks,bytes)
 }
 
-export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=fetchCommunity,allowedHosts=null){
+export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=fetchCommunity,allowedHosts=null,maxBudget=MARKETPLACE_ARCHIVE_LIMIT){
   if(!Array.isArray(urls)||!urls.length)throw Error('market source unavailable')
   const totalMs=typeof signalOrTimeoutMs==='number'?signalOrTimeoutMs:24000
   const externalSignal=typeof signalOrTimeoutMs==='object'&&signalOrTimeoutMs?signalOrTimeoutMs:null
@@ -149,7 +154,7 @@ export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=f
       ?AbortSignal.any([externalSignal,AbortSignal.timeout(perAttemptMs)])
       :AbortSignal.timeout(perAttemptMs)
     try{
-      return await download(url,limit,attemptSignal,fetcher,allowedHosts)
+      return await download(url,limit,attemptSignal,fetcher,allowedHosts,maxBudget)
     }catch(error){
       lastError=error
       if(externalSignal?.aborted)throw error
@@ -261,4 +266,45 @@ export async function acquireMarketplace(release,signal,fetcher=fetch,source=nul
   const signature=await downloadFromMirrors(sigUrls,release.signatureBytes,signal,fetcher,hosts)
   const projection=admitMarketplace(release,archive,signature)
   return {archive,signature,projection}
+}
+
+export function admitOfficialPluginArchive(release,archive,signature){
+  if(release.packageId===MARKETPLACE||isAuthorSkin(release.packageId)||release.authorPublisher!=='shiqi')
+    throw Error('official plugin identity changed')
+  const parsed=admitCatalogArchive(release,archive,signature)
+  const {manifest,entries}=parsed
+  if(manifest.compatibility.hostContract.min>1||manifest.compatibility.hostContract.max<1)
+    throw Error('official plugin host contract incompatible')
+  return {
+    packageId:manifest.package.packageId,
+    version:manifest.package.version,
+    publisher:manifest.publisher.id,
+    publisherName:manifest.publisher.name||'十七°OS 官方',
+    signingKey:manifest.publisher.signingKey,
+    requestedPermissions:effectivePermissions(manifest.package),
+    sha256:parsed.archiveSha256,
+    envelope:{
+      archive,
+      signature,
+      manifest,
+      entries,
+      contributionBytes:entries.find(entry=>entry.path===AUTHOR_CONTRIBUTION_FILE)?.data,
+      viewBytes:entries.find(entry=>entry.path===AUTHOR_VIEW_FILE)?.data,
+      searchBytes:entries.find(entry=>entry.path===AUTHOR_SEARCH_FILE)?.data,
+      frontendBytes:entries.find(entry=>entry.path===AUTHOR_FRONTEND_FILE)?.data,
+      runtimeBytes:entries.find(entry=>entry.path===AUTHOR_RUNTIME_FILE)?.data,
+    },
+  }
+}
+
+export async function acquireOfficialPlugin(release,signal,fetcher=fetch,source=null){
+  const name=authorArchiveAssetName(release.packageId,release.version)
+  if(!name||release.archiveBytes>OFFICIAL_PLUGIN_ARCHIVE_LIMIT)throw Error('official plugin exceeds the host budget')
+  const hosts=sourceApprovedHosts(source)
+  const archiveUrls=resolveReleaseAssetUrls(release,name,source)
+  const sigUrls=resolveReleaseAssetUrls(release,name+'.sig.json',source)
+  const archive=await downloadFromMirrors(archiveUrls,release.archiveBytes,signal,fetcher,hosts,OFFICIAL_PLUGIN_ARCHIVE_LIMIT)
+  const signature=await downloadFromMirrors(sigUrls,release.signatureBytes,signal,fetcher,hosts,OFFICIAL_PLUGIN_ARCHIVE_LIMIT)
+  const verified=admitOfficialPluginArchive(release,archive,signature)
+  return {archive,signature,verified}
 }

@@ -316,12 +316,45 @@ main:has(> .market-frame:not([hidden]), > .warm-surface-slot.is-market-slot:not(
   width: 100%;
 }
 
-.market-frame {
+.market-frame,
+.plugin-sandbox-frame {
   display: block;
   flex: 1 1 0;
   width: 100%;
   min-height: 0;
   border: 0;
+  background: transparent;
+}
+
+.plugin-sandbox-frame.is-composer-frame {
+  min-height: 156px;
+}
+
+.plugin-sandbox-frame.is-settings-frame {
+  min-height: 420px;
+}
+
+.zero-stage.is-runtime-expanded {
+  padding: 0;
+  overflow: hidden;
+  justify-content: stretch;
+  text-align: start;
+}
+
+.zero-stage.is-runtime-expanded .zero-brand-orb,
+.zero-stage.is-runtime-expanded .zero-slogan {
+  display: none;
+}
+
+.zero-stage.is-runtime-expanded .zero-stage-inner,
+.zero-stage.is-runtime-expanded #landing-composer {
+  flex: 1 1 0;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 main:not(:has(> :not([hidden]))) {

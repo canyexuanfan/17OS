@@ -6,6 +6,7 @@ export const SKIN_ARCHIVE_LIMIT=SKIN_ARCHIVE_MAX_BYTES
 export const AUTHOR_SKIN_ENTRY=SKIN_ASSET_FILE
 export const OFFICIAL_SKIN='official-skin'
 export const COMMUNITY_SKIN='community-skin'
+export const OFFICIAL_PLUGIN='official-plugin'
 export function isAuthorSkin(packageId){
   return matches(/^shiqi\.skin\.[a-z0-9][a-z0-9-]{0,47}$/,packageId)
 }

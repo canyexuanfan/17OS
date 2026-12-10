@@ -20,7 +20,8 @@ function initialLayout(){
 }
 
 export function createWorkspaceDock({bridge,area,moveHome,openMarket,toggleMarket,isMarketActive,onMarketChanged,
-  onSettingsChanged,onActionsChanged,onComposerChanged,runAction,button,el}){
+  onSettingsChanged,onActionsChanged,onComposerChanged,runAction,getAppearance=null,recordNotice=null,
+  onToggleRail=null,button,el}){
   const tabsSlot=document.querySelector('[data-slot=top]')
   const railSlot=document.querySelector('[data-slot=left]')
   const marketSlot=document.querySelector('#rail-market-slot')
@@ -166,34 +167,105 @@ export function createWorkspaceDock({bridge,area,moveHome,openMarket,toggleMarke
     }
     header.append(button('关闭',()=>apply(closeWorkspacePanel(layout,panel.instance)),'关闭插件面板'))
     const details=el('div',undefined,'dock-panel-details')
+    const runtimeBox=el('div',undefined,'dock-panel-runtime')
+    runtimeBox.hidden=true
     const heading=el('h2'), version=el('p'), body=el('p')
     const actions=el('div',undefined,'dock-panel-controls')
     details.append(heading,version,body)
     node.append(header)
     const unavailable=el('p','该插件面板已停用或不可用。','dock-panel-details')
     unavailable.setAttribute('role','alert')
+    const mountState={
+      node,details,runtimeBox,title,heading,version,body,actions,choices,
+      runtimeKey:'',runtimeController:null,runtimeOpening:0,
+      disposeRuntime(){
+        mountState.runtimeOpening++
+        mountState.runtimeKey=''
+        mountState.runtimeController?.dispose()
+        mountState.runtimeController=null
+        runtimeBox.replaceChildren()
+        runtimeBox.hidden=true
+      },
+    }
     const controller=new PageLifecycleController(registry,async()=>({default:details}),{
       async grant(page,scope){
         if(scope===profileScope&&signed.has(panel.packageId+':'+panel.panelId)&&page.permissions.length===0)return {}
       },
-      release(){/* The bundled view receives no retained capabilities. */},
+      release(){mountState.disposeRuntime()},
     })
     controller.subscribe(()=>{
       const state=controller.snapshot()
       node.setAttribute('aria-busy',String(state?.status==='loading'))
       unavailable.remove()
-      if(state?.status==='ready')node.append(state.view)
-      else details.remove()
+      if(state?.status==='ready'){
+        const activeEntry=signed.get(panel.packageId+':'+panel.panelId)
+        if(activeEntry?.delivery==='author-runtime-v1'){
+          details.remove()
+          runtimeBox.hidden=false
+          if(!runtimeBox.isConnected)node.append(runtimeBox)
+        }else{
+          mountState.disposeRuntime()
+          if(!state.view.isConnected)node.append(state.view)
+        }
+      }else{
+        details.remove()
+        mountState.disposeRuntime()
+      }
       if(state?.status==='error')node.append(unavailable)
     })
-    return {node,details,title,heading,version,body,actions,choices,controller}
+    mountState.controller=controller
+    return mountState
+  }
+
+  function mountRuntimeDockPanel(mount,entry){
+    const targetKey=`${entry.rawPackageId}:${entry.contributionId}:${entry.lease?.activation??''}`
+    if(mount.runtimeKey===targetKey)return
+    mount.disposeRuntime()
+    mount.runtimeKey=targetKey
+    mount.runtimeBox.hidden=false
+    if(!mount.runtimeBox.isConnected)mount.node.append(mount.runtimeBox)
+    const reqId=++mount.runtimeOpening
+    void Promise.all([
+      import('./plugin-frame.mjs'),
+      bridge.openPluginView?.(entry.rawPackageId,entry.contributionId),
+    ]).then(([{createPluginFrame},ui])=>{
+      if(mount.runtimeOpening!==reqId||!mount.node.isConnected){
+        if(ui)void bridge.closePluginView?.(ui.token)?.catch(()=>{})
+        return
+      }
+      if(!ui){
+        mount.runtimeBox.replaceChildren(unavailableNotice())
+        return
+      }
+      mount.runtimeController=createPluginFrame({
+        ui,
+        bridge,
+        appearance:getAppearance?.()??null,
+        record:recordNotice,
+        onToggleRail,
+      })
+      mount.runtimeBox.replaceChildren(mount.runtimeController.frame)
+    }).catch(()=>{
+      if(mount.runtimeOpening===reqId&&mount.node.isConnected){
+        mount.runtimeBox.replaceChildren(unavailableNotice())
+      }
+    })
+  }
+
+  function unavailableNotice(){
+    const p=el('p','该插件面板已停用或不可用。','dock-panel-details')
+    p.setAttribute('role','alert')
+    return p
   }
 
   function render(){
-    if(!visible){
+      if(!visible){
       tabsSlot.replaceChildren()
       frame.remove()
-      for(const {controller} of panels.values())controller.dispose()
+      for(const item of panels.values()){
+        item.disposeRuntime?.()
+        item.controller.dispose()
+      }
       frame.replaceChildren()
       panels.clear()
       return
@@ -202,10 +274,11 @@ export function createWorkspaceDock({bridge,area,moveHome,openMarket,toggleMarke
     const cells=view.cells.filter(cell=>!isConversation(cell.active))
     renderTabs(view)
     const shown=new Set(cells.map(({active})=>active.instance))
-    for(const [instance,{node,controller}] of panels){
+    for(const [instance,item] of panels){
       if(shown.has(instance))continue
-      controller.dispose()
-      node.remove()
+      item.disposeRuntime?.()
+      item.controller.dispose()
+      item.node.remove()
       panels.delete(instance)
     }
     if(!cells.length){frame.remove();return}
@@ -225,19 +298,25 @@ export function createWorkspaceDock({bridge,area,moveHome,openMarket,toggleMarke
       mount.node.style.width=width+'%'
       mount.node.style.height=height+'%'
       mount.title.textContent=entry.title
-      mount.heading.textContent=entry.title
-      mount.version.textContent='版本 v'+entry.version
-      mount.body.hidden=entry.body===undefined
-      mount.body.textContent=entry.body??''
-      if(mount.actionEntry!==entry){
-        mount.actionEntry=entry
-        const buttons=(entry.actions??[]).map(action=>{
-          const control=button(action.title,()=>runAction({...entry.lease,id:action.id},()=>control.isConnected))
-          return control
-        })
-        mount.actions.replaceChildren(...buttons)
-        if(buttons.length)mount.details.append(mount.actions)
-        else mount.actions.remove()
+      if(entry.delivery==='author-runtime-v1'){
+        mount.details.remove()
+        mountRuntimeDockPanel(mount,entry)
+      }else{
+        mount.disposeRuntime()
+        mount.heading.textContent=entry.title
+        mount.version.textContent='版本 v'+entry.version
+        mount.body.hidden=entry.body===undefined
+        mount.body.textContent=entry.body??''
+        if(mount.actionEntry!==entry){
+          mount.actionEntry=entry
+          const buttons=(entry.actions??[]).map(action=>{
+            const control=button(action.title,()=>runAction({...entry.lease,id:action.id},()=>control.isConnected))
+            return control
+          })
+          mount.actions.replaceChildren(...buttons)
+          if(buttons.length)mount.details.append(mount.actions)
+          else mount.actions.remove()
+        }
       }
       mount.choices.hidden=choices.length<2
       if(choices.length>1){
@@ -309,16 +388,17 @@ export function createWorkspaceDock({bridge,area,moveHome,openMarket,toggleMarke
       if(panel)openPanel(panel)
     },
     openProjectedPackage(projectedPackageId){
-      const firstPanel=[...signed.values()].find(p=>p.packageId===projectedPackageId)
+      const matches=p=>p?.packageId===projectedPackageId||p?.rawPackageId===projectedPackageId
+      const firstPanel=[...signed.values()].find(matches)
       if(firstPanel){
         openPanel(firstPanel)
         return {kind:'panel',panelId:firstPanel.panelId}
       }
       const firstSetting=registry.registeredSettings(profileScope)
         .map(({key:k})=>settings.get(k))
-        .find(p=>p?.packageId===projectedPackageId)
+        .find(matches)
       if(firstSetting)return {kind:'settings',panelId:firstSetting.panelId}
-      if(composerView?.packageId===projectedPackageId)return {kind:'composer'}
+      if(matches(composerView))return {kind:'composer'}
       return null
     },
   }

@@ -6,9 +6,11 @@ import {gzipSync} from 'node:zlib'
 import {desktopApplicationSources} from '../tools/package-files.mjs'
 
 test('the Windows application projection excludes the independent market UI and author builder',()=>{
-  const host=['host/renderer/market-guest.mjs','host/renderer/market-panel.mjs','plugins/marketplace/source.json']
+  const host=['package.json','host/renderer/market-guest.mjs','host/renderer/market-panel.mjs',
+    'plugins/sdk/author-runtime.mjs','plugins/marketplace/source.json']
   assert.deepEqual(desktopApplicationSources([...host,'plugins/marketplace/build.mjs',
     'plugins/marketplace/ui/market-view.mjs','plugins/marketplace/ui/market.css',
+    'plugins/conversation/index.mjs','plugins/sessions/index.mjs',
     'host/renderer/market-view.mjs','host/renderer/market.css','']),host)
 })
 

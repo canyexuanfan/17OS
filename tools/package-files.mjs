@@ -6,9 +6,12 @@ export const windowsProgramDirectory = '17 OS'
 export const windowsInstallerName = version => '17-OS-' + desktopPackageVersion(version) + '-x64-setup.exe'
 
 export function desktopApplicationSources(paths) {
-  return paths.filter(path => path &&
-    path !== 'plugins/marketplace/build.mjs' && !path.startsWith('plugins/marketplace/ui/') &&
-    path !== 'host/renderer/market-view.mjs' && path !== 'host/renderer/market.css')
+  return paths.filter(path => path && (
+    path === 'package.json' ||
+    (path.startsWith('host/') && path !== 'host/renderer/market-view.mjs' && path !== 'host/renderer/market.css') ||
+    path.startsWith('plugins/sdk/') ||
+    (path.startsWith('plugins/marketplace/') && path !== 'plugins/marketplace/build.mjs' && !path.startsWith('plugins/marketplace/ui/'))
+  ))
 }
 
 export function desktopPackageVersion(value) {

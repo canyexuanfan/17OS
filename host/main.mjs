@@ -12,8 +12,12 @@ import {MarketSearch} from './market-search.mjs'
 import {HOST_TARGETS,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,openHostReleaseInstaller,verifyHostRelease} from './host-updates.mjs'
 import {platformInfo} from './platform-info.mjs'
 import {pluginInterface} from './plugin-interface.mjs'
+import {PluginRuntime} from './plugin-runtime.mjs'
 import {admitCommunityCatalog,admitCommunitySkinCatalog} from '../plugins/marketplace/community-feed.mjs'
-protocol.registerSchemesAsPrivileged([{scheme:'s17-market',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}}])
+protocol.registerSchemesAsPrivileged([
+  {scheme:'s17-market',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}},
+  {scheme:'s17-plugin',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}},
+])
 
 const root=fileURLToPath(new URL('../',import.meta.url))
 const entry=fileURLToPath(new URL('./renderer/index.html',import.meta.url))
@@ -511,6 +515,25 @@ function loadShellMarketAssets(){
       throw error
     })
 }
+let cachedShellPluginAssets=null
+function loadShellPluginAssets(){
+  return cachedShellPluginAssets??=Promise.all(['plugin-guest.mjs','styles.css'].map(file=>
+    readBounded(new URL('./renderer/'+file,import.meta.url),64*1024)))
+    .then(([guestBytes,cssBytes])=>({guestBytes,cssBytes}))
+    .catch(error=>{
+      cachedShellPluginAssets=null
+      throw error
+    })
+}
+const pluginRuntime=new PluginRuntime({
+  openMarketplace,
+  cacheRoot:join(local,'plugin-runtime-cache'),
+  dataRoot:join(activeDataBase,'plugin-data'),
+  loadShellAssets:loadShellPluginAssets,
+  onRevoked:payload=>{
+    if(window&&!window.isDestroyed())window.webContents.send('os:plugin:view-changed',payload)
+  },
+})
 
 function marketAsset(requestUrl){
   const url=new URL(requestUrl)
@@ -576,6 +599,14 @@ route('os:market:frame-call',args=>args.length===3&&typeof args[0]==='string'&&t
     if(marketFrame!==lease&&method!=='apply')throw Error('market view closed')
     return result
   })
+route('os:plugin:view-open',args=>args.length===2&&typeof args[0]==='string'&&args[0].length>0&&args[0].length<=120&&
+  typeof args[1]==='string'&&/^[a-z0-9][a-z0-9._-]{0,79}$/.test(args[1]),
+  ([packageId,contributionId],live)=>pluginRuntime.openViewLease(packageId,contributionId,live))
+route('os:plugin:view-close',args=>args.length===1&&typeof args[0]==='string'&&ticket.test(args[0]),
+  ([token])=>pluginRuntime.closeViewLease(token))
+route('os:plugin:frame-call',args=>args.length===3&&typeof args[0]==='string'&&ticket.test(args[0])&&
+  typeof args[1]==='string'&&['check','callSelf','listProviders','callProvider'].includes(args[1]),
+  ([token,action,payload],live)=>pluginRuntime.handleFrameCall(token,action,payload,live))
 pluginRoute('os:market:status',noArgs,(_,__,market)=>market.status(true))
 pluginRoute('os:market:catalog',noArgs,(_,live,market)=>market.catalog(live))
 pluginRoute('os:market:prepare',args=>args.length===2&&['install','enable','disable','rollback','uninstall'].includes(args[0])&&
@@ -601,6 +632,7 @@ pluginRoute('os:market:apply',args=>args.length===1&&typeof args[0]==='string'&&
   titleBarPairs=new Set([defaultTitleBar])
   if(!state.search)marketSearch.close()
   authorSearch.close('plugin service grant changed')
+  await pluginRuntime.syncWithMarketplace()
   if(window&&!window.isDestroyed())window.webContents.send('os:dock:changed')
   return state
 })
@@ -640,11 +672,12 @@ async function openWindow(){
   web.setPermissionRequestHandler((_contents,_permission,complete)=>complete(false))
   web.on('will-download',event=>event.preventDefault())
   web.protocol.handle('s17-market',serveMarketAsset)
+  web.protocol.handle('s17-plugin',request=>pluginRuntime.serveAsset(request))
   web.webRequest.onBeforeRequest((details,callback)=>{
     const scheme=new URL(details.url).protocol
     const shellFile=scheme==='file:'&&details.resourceType!=='subFrame'&&!details.frame?.parent
     const inlineImage=scheme==='data:'&&details.resourceType==='image'
-    callback({cancel:!shellFile&&!inlineImage&&!marketAsset(details.url)})
+    callback({cancel:!shellFile&&!inlineImage&&!marketAsset(details.url)&&!pluginRuntime.isAssetUrl(details.url)})
   })
   const winIconPath=fileURLToPath(new URL('./assets/desktop-mark.ico',import.meta.url))
   const linuxIconPath=fileURLToPath(new URL('./assets/desktop-mark-256.png',import.meta.url))
@@ -681,11 +714,12 @@ async function openWindow(){
   frame.webContents.on('will-attach-webview',event=>event.preventDefault())
   frame.webContents.on('render-process-gone',()=>{
     generation++;marketFrame=null;releaseView()
+    void pluginRuntime.syncWithMarketplace().catch(()=>{})
     if(!closing&&!frame.isDestroyed())void frame.loadFile(entry)
   })
   frame.on('closed',()=>{
     generation++;closing=true;window=undefined;marketFrame=null;releaseView()
-    void Promise.allSettled([...outstanding]).finally(()=>app.exit(0))
+    void Promise.allSettled([...outstanding,pluginRuntime.closeAll()]).finally(()=>app.exit(0))
   })
   const reveal=!args.includes('--hidden')
   let finishPaint, paintTimeout

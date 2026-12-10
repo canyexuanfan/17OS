@@ -22,7 +22,9 @@ const WARM_KEEPALIVE_MS=20_000
 let navigation=0
 let surface
 let closeSettingsMarket
+let closeSettingsPlugin
 let activeSettings='general'
+let syncPluginFramesAppearance=null
 
 // Route B: Lightweight dehydrated snapshots (< 2 KB) + single-slot 20s warm cache
 const viewSnapshots=new Map()
@@ -160,8 +162,11 @@ const platform=platformNavigation({
   el,
   button,
 })
+const ambientZero=document.querySelector('#ambient-zero')
 const landingComposer=document.querySelector('#landing-composer')
 let composerIdentity
+let composerRuntimeController=null
+let composerOpening=0
 
 const dock=createWorkspaceDock({
   bridge,
@@ -181,6 +186,9 @@ const dock=createWorkspaceDock({
   onActionsChanged:actions=>platform.setPluginActions(actions),
   onComposerChanged:mountLandingComposer,
   runAction:runPluginAction,
+  getAppearance:()=>appearanceApi,
+  recordNotice:platform.record,
+  onToggleRail:()=>document.querySelector('#rail-toggle')?.click(),
   el,
   button,
 })
@@ -191,6 +199,7 @@ const appearanceApi=Object.freeze({
   selectActiveSkin:async(target,live)=>{
     const res=await selectActiveSkin(target,bridge,live)
     marketController?.syncAppearance?.()
+    syncPluginFramesAppearance?.()
     return res
   },
   syncVerifiedAppearance:()=>syncVerifiedAppearance(bridge),
@@ -200,6 +209,7 @@ const appearanceApi=Object.freeze({
   setColorMode:mode=>{
     const ok=setSkinColorMode(mode)
     marketController?.syncAppearance?.()
+    syncPluginFramesAppearance?.()
     return ok
   },
 })
@@ -248,7 +258,15 @@ if(/mac/i.test(navigator.platform??'')){
 refreshSavedAppearance(bridge)
 bridge?.onDockChanged?.(()=>{
   refreshSavedAppearance(bridge)
-  setTimeout(()=>marketController?.syncAppearance?.(),80)
+  setTimeout(()=>{
+    marketController?.syncAppearance?.()
+    syncPluginFramesAppearance?.()
+  },80)
+})
+bridge?.onPluginViewChanged?.(payload=>{
+  void import('./plugin-frame.mjs').then(({revokeMountedPluginFrames})=>{
+    revokeMountedPluginFrames(payload?.tokens??null,payload?.packageId??null)
+  }).catch(()=>{})
 })
 bridge?.onMarketViewChanged?.(available=>{
   const warmMarket=liveSlots.get('market')
@@ -266,13 +284,59 @@ bridge?.onMarketViewChanged?.(available=>{
   show('插件市场',content)
 })
 
+function disposeComposerRuntime(){
+  composerOpening++
+  composerRuntimeController?.dispose()
+  composerRuntimeController=null
+  ambientZero?.classList.remove('is-runtime-expanded')
+}
+
 function mountLandingComposer(view){
-  const identity=view?view.panelId+':'+view.lease.activation:undefined
+  const identity=view?view.panelId+':'+view.lease.activation+':'+(view.delivery||''):undefined
   if(identity===composerIdentity)return
   composerIdentity=identity
+  disposeComposerRuntime()
   const focused=landingComposer.contains(document.activeElement)
   landingComposer.replaceChildren()
   landingComposer.hidden=!view
+  if(view&&view.delivery==='author-runtime-v1'){
+    const reqId=++composerOpening
+    const pending=message(shellText('plugin.loading'))
+    landingComposer.append(pending)
+    void Promise.all([
+      import('./plugin-frame.mjs'),
+      bridge.openPluginView?.(view.rawPackageId,view.contributionId),
+    ]).then(([{createPluginFrame,syncAllPluginFramesAppearance},ui])=>{
+      syncPluginFramesAppearance=syncAllPluginFramesAppearance
+      if(composerOpening!==reqId){
+        if(ui)void bridge.closePluginView?.(ui.token)?.catch(()=>{})
+        return
+      }
+      if(!ui){
+        landingComposer.replaceChildren()
+        landingComposer.hidden=true
+        return
+      }
+      composerRuntimeController=createPluginFrame({
+        ui,
+        bridge,
+        appearance:appearanceApi,
+        record:platform.record,
+        onToggleRail:()=>document.querySelector('#rail-toggle')?.click(),
+        onStageExpanded:expanded=>{
+          ambientZero?.classList.toggle('is-runtime-expanded',Boolean(expanded))
+        },
+        frameClass:'is-composer-frame',
+      })
+      landingComposer.replaceChildren(composerRuntimeController.frame)
+    }).catch(()=>{
+      if(composerOpening===reqId){
+        landingComposer.replaceChildren()
+        landingComposer.hidden=true
+      }
+    })
+    return
+  }
   if(view){
     const editor=el('textarea',undefined,'landing-composer-input')
     editor.rows=2
@@ -308,11 +372,13 @@ function ensureSettingsSlot(){
     id:'settings',
     container,
     warmTimer:0,
-    isBusy:()=>Boolean(hostUpdateBusy||closeSettingsMarket?.isBusy?.()),
+    isBusy:()=>Boolean(hostUpdateBusy||closeSettingsMarket?.isBusy?.()||closeSettingsPlugin?.isBusy?.()),
     release(){
       if(slot.warmTimer){clearTimeout(slot.warmTimer);slot.warmTimer=0}
       closeSettingsMarket?.()
       closeSettingsMarket=undefined
+      closeSettingsPlugin?.dispose?.()
+      closeSettingsPlugin=undefined
       container.remove()
       liveSlots.delete('settings')
       syncRailRunningIndicators()
@@ -457,6 +523,8 @@ function aboutVersionRow(label,version){
 function showSettings(page,opts={}){
   closeSettingsMarket?.()
   closeSettingsMarket=undefined
+  closeSettingsPlugin?.dispose?.()
+  closeSettingsPlugin=undefined
   const slot=ensureSettingsSlot()
   slot.container.hidden=surface!=='settings'
   const frame=el('div',undefined,'settings-layout')
@@ -480,19 +548,52 @@ function showSettings(page,opts={}){
   if(!mountCoreSettings(page,content,{bridge,el,button,message})){
     const selected=pluginPages.find(view=>view.panelId===page)
     if(selected){
-      content.append(el('h2',selected.title),el('p',selected.body))
-      for(const action of selected.actions??[]){
-        const control=button(action.title,()=>runPluginAction({...selected.lease,id:action.id},()=>control.isConnected))
-        content.append(control)
-      }
-      if(selected.form){
-        const pending=message('正在读取插件设置…')
+      if(selected.delivery==='author-runtime-v1'){
+        const pending=message(shellText('plugin.loading'))
         content.append(pending)
-        void import('./author-settings.mjs').then(({mountAuthorSettings})=>{
-          if(!content.isConnected)return
-          pending.remove()
-          mountAuthorSettings(selected,content,{bridge,el,button,message})
-        }).catch(()=>{if(content.isConnected)pending.textContent='暂时无法打开插件设置。'})
+        let activeMount=true
+        closeSettingsPlugin={dispose(){activeMount=false},isBusy:()=>false}
+        void Promise.all([
+          import('./plugin-frame.mjs'),
+          bridge.openPluginView?.(selected.rawPackageId,selected.contributionId),
+        ]).then(([{createPluginFrame,syncAllPluginFramesAppearance},ui])=>{
+          syncPluginFramesAppearance=syncAllPluginFramesAppearance
+          if(!activeMount||!content.isConnected){
+            if(ui)void bridge.closePluginView?.(ui.token)?.catch(()=>{})
+            return
+          }
+          if(!ui){
+            pending.textContent=shellText('plugin.revoked')
+            return
+          }
+          const runtimeCtrl=createPluginFrame({
+            ui,
+            bridge,
+            appearance:appearanceApi,
+            record:platform.record,
+            onStateChange:()=>syncRailRunningIndicators(),
+            frameClass:'is-settings-frame',
+          })
+          closeSettingsPlugin=runtimeCtrl
+          pending.replaceWith(runtimeCtrl.frame)
+        }).catch(()=>{
+          if(activeMount&&content.isConnected)pending.textContent=shellText('plugin.loadFailed')
+        })
+      }else{
+        content.append(el('h2',selected.title),el('p',selected.body))
+        for(const action of selected.actions??[]){
+          const control=button(action.title,()=>runPluginAction({...selected.lease,id:action.id},()=>control.isConnected))
+          content.append(control)
+        }
+        if(selected.form){
+          const pending=message('正在读取插件设置…')
+          content.append(pending)
+          void import('./author-settings.mjs').then(({mountAuthorSettings})=>{
+            if(!content.isConnected)return
+            pending.remove()
+            mountAuthorSettings(selected,content,{bridge,el,button,message})
+          }).catch(()=>{if(content.isConnected)pending.textContent='暂时无法打开插件设置。'})
+        }
       }
     }
     else mountAboutSettings(content)

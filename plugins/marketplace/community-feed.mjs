@@ -3,6 +3,7 @@ import {canonicalJson,sha256,verifySignedStatement} from '../sdk/sign.mjs'
 import {verifyArchive} from '../sdk/pack.mjs'
 import {admitAuthorContributions,AUTHOR_CONTRIBUTION_FILE,AUTHOR_SEARCH_FILE,AUTHOR_VIEW_FILE} from '../sdk/author-contribution.mjs'
 import {AUTHOR_FRONTEND_FILE,admitAuthorFrontend} from '../sdk/author-frontend.mjs'
+import {AUTHOR_RUNTIME_FILE} from '../sdk/author-runtime.mjs'
 import {admitFrontendSkinTokens,SKIN_COMMUNITY_ARCHIVE_MAX_BYTES} from '../sdk/skin-contract.mjs'
 import {AUTHOR_SKIN_ENTRY,COMMUNITY_SKIN} from './author-market-release.mjs'
 import {hasPureSkinManifest,verifyCommunitySkinAsset} from './skin-release.mjs'
@@ -378,10 +379,13 @@ function verifyArchiveAndBuildRecord({
     archiveUrl,
     sha256:archiveSha256,
     envelope:{archive,signature:sigBytes,
+      manifest,
+      entries:parsed.entries,
       contributionBytes:parsed.entries.find(entry=>entry.path===AUTHOR_CONTRIBUTION_FILE)?.data,
       viewBytes:parsed.entries.find(entry=>entry.path===AUTHOR_VIEW_FILE)?.data,
       searchBytes:parsed.entries.find(entry=>entry.path===AUTHOR_SEARCH_FILE)?.data,
-      frontendBytes:parsed.entries.find(entry=>entry.path===AUTHOR_FRONTEND_FILE)?.data},
+      frontendBytes:parsed.entries.find(entry=>entry.path===AUTHOR_FRONTEND_FILE)?.data,
+      runtimeBytes:parsed.entries.find(entry=>entry.path===AUTHOR_RUNTIME_FILE)?.data},
   }
 }
 

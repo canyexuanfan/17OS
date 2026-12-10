@@ -37,7 +37,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Run cross-platform unit tests on macOS
-        run: node --test test/host-updates.test.mjs test/host-release.test.mjs test/community-market.test.mjs
+        run: node --test test/host-updates.test.mjs test/host-release.test.mjs test/community-market.test.mjs test/plugin-runtime-base.test.mjs
 
       - name: Build, ad-hoc codesign, live-probe, and package darwin-arm64 & darwin-x64 .dmg
         run: node tools/package-posix.mjs darwin-arm64 darwin-x64 > .workspace/receipt-darwin.json
@@ -79,7 +79,7 @@ jobs:
         run: npm ci --ignore-scripts
 
       - name: Run cross-platform unit tests on Linux
-        run: node --test test/host-updates.test.mjs test/host-release.test.mjs test/community-market.test.mjs
+        run: node --test test/host-updates.test.mjs test/host-release.test.mjs test/community-market.test.mjs test/plugin-runtime-base.test.mjs
 
       - name: Build, live-probe (Xvfb), and package linux-x64 & linux-arm64 (.AppImage + .deb)
         run: node tools/package-posix.mjs linux-x64 linux-arm64 > .workspace/receipt-linux.json

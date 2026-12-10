@@ -27,6 +27,14 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
     ipcRenderer.on('os:market:view-changed',listener)
     return ()=>ipcRenderer.removeListener('os:market:view-changed',listener)
   },
+  openPluginView:(packageId,contributionId)=>ipcRenderer.invoke('os:plugin:view-open',packageId,contributionId),
+  closePluginView:token=>ipcRenderer.invoke('os:plugin:view-close',token),
+  callPluginView:(token,action,payload)=>ipcRenderer.invoke('os:plugin:frame-call',token,action,payload),
+  onPluginViewChanged:notify=>{
+    const listener=(_event,payload)=>notify(payload)
+    ipcRenderer.on('os:plugin:view-changed',listener)
+    return ()=>ipcRenderer.removeListener('os:plugin:view-changed',listener)
+  },
   marketStatus:()=>ipcRenderer.invoke('os:market:status'),
   catalog:()=>ipcRenderer.invoke('os:market:catalog'),
   prepare:(action,id)=>ipcRenderer.invoke('os:market:prepare',action,id),
