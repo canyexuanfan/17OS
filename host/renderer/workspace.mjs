@@ -732,10 +732,13 @@ function showSettings(page,opts={}){
     for(const grp of pluginGroups){
       const itemNames=grp.items.map(v=>v.title||v.packageTitle||v.rawPackageId).join('、')
       const tip=grp.items.length>1
-        ?shellText('settings.navMergedTip',{label:grp.label,items:itemNames})
+        ?shellText('settings.navMergedTip',{label:grp.label,count:grp.items.length,items:itemNames})
         :shellText('settings.navSingleTip',{label:grp.label,item:itemNames})
       const item=button('',()=>showSettings(grp.id),tip)
       item.append(navSvg(NAV_ICONS[grp.icon]||NAV_ICONS.plug),el('span',grp.label,'setting-nav-label'))
+      if(grp.items.length>1){
+        item.append(el('span',String(grp.items.length),'setting-nav-count'))
+      }
       if(page===grp.id)item.setAttribute('aria-current','page')
       nav.append(item)
     }
@@ -747,10 +750,53 @@ function showSettings(page,opts={}){
   if(!mountCoreSettings(page,content,{bridge,el,button,message})){
     if(route.group){
       const grp=route.group
+      const isMulti=grp.items.length>1
+      let activeFilter='all'
       const sectionNodes=new Map()
+
+      if(isMulti){
+        const bar=el('div',undefined,'settings-merged-bar')
+        const copy=el('div',undefined,'settings-merged-copy')
+        copy.append(
+          el('h2',grp.label,'settings-merged-title'),
+          el('p',shellText('settings.mergedDesc',{count:grp.items.length}),'settings-merged-desc'),
+        )
+        const pills=el('div',undefined,'settings-merged-pills')
+        const syncFilterPills=()=>{
+          for(const btn of pills.querySelectorAll('.settings-merged-pill')){
+            btn.classList.toggle('is-active',btn.dataset.filterId===activeFilter)
+          }
+          for(const [panelId,sec] of sectionNodes){
+            sec.hidden=activeFilter!=='all'&&activeFilter!==panelId
+          }
+        }
+        const allBtn=button(
+          shellText('settings.mergedAll',{count:grp.items.length}),
+          ()=>{activeFilter='all';syncFilterPills()},
+          shellText('settings.mergedAllTip'),
+        )
+        allBtn.className='settings-merged-pill is-active'
+        allBtn.dataset.filterId='all'
+        pills.append(allBtn)
+
+        for(const item of grp.items){
+          const itemTitle=item.title||item.packageTitle||item.rawPackageId
+          const pBtn=button(
+            itemTitle,
+            ()=>{activeFilter=item.panelId;syncFilterPills()},
+            shellText('settings.mergedFocusTip',{title:itemTitle}),
+          )
+          pBtn.className='settings-merged-pill'
+          pBtn.dataset.filterId=item.panelId
+          pills.append(pBtn)
+        }
+        bar.append(copy,pills)
+        content.append(bar)
+      }
+
       const stack=el('div',undefined,'settings-merged-stack')
       for(const item of grp.items){
-        const sec=el('section',undefined,'settings-merged-section')
+        const sec=el('section',undefined,`settings-merged-section${isMulti?' is-multi':''}`)
         sec.dataset.settingsPanelId=item.panelId
         sec.dataset.settingsPackageId=item.rawPackageId||item.packageId
         sectionNodes.set(item.panelId,sec)
