@@ -31,6 +31,10 @@ const runtimeViewAddresses=[
   {family:'view',point:'artifact',scope:'session'},
   {family:'view',point:'open-file',scope:'workspace'},
 ]
+const runtimeDeclarationAddresses=[
+  {family:'declaration',point:'layout',scope:'user'},
+  {family:'declaration',point:'workspace-preset',scope:'user'},
+]
 const runtimeCapabilityAddresses=[
   ...Object.entries(CONTRIBUTION_RULES.provider)
     .filter(([point])=>point!=='market')
@@ -43,6 +47,8 @@ const frontPoints=[
   ...actionPoints.map(point=>({family:'action',point})),
   {family:'declaration',point:'form'},
   {family:'declaration',point:'skin'},
+  {family:'declaration',point:'layout'},
+  {family:'declaration',point:'workspace-preset'},
 ]
 
 export const pluginInterface=Object.freeze({
@@ -57,6 +63,7 @@ export const pluginInterface=Object.freeze({
     ...frontPoints.map(address=>Object.freeze({...address,scope:'user',delivery:AUTHOR_FRONTEND})),
     Object.freeze({family:'service',point:'service',scope:'user',delivery:AUTHOR_SEARCH_DELIVERY}),
     ...runtimeViewAddresses.map(address=>Object.freeze({...address,delivery:AUTHOR_RUNTIME_DELIVERY})),
+    ...runtimeDeclarationAddresses.map(address=>Object.freeze({...address,delivery:AUTHOR_RUNTIME_DELIVERY})),
     ...runtimeCapabilityAddresses.map(address=>Object.freeze({...address,delivery:AUTHOR_RUNTIME_DELIVERY})),
   ]),
 })
@@ -123,6 +130,7 @@ export function inspectAuthorPackage({envelope,...owner}){
   const actions=new Map(frontend?.actions.map(action=>[action.id,action]))
   const forms=new Map(frontend?.forms.map(form=>[form.id,form]))
   const skinDecls=new Map(frontend?.declarations.filter(d=>d.kind==='skin').map(d=>[d.id,d]))
+  const layoutDecls=new Map(frontend?.declarations.filter(d=>d.kind==='layout'||d.kind==='workspace-preset').map(d=>[d.id,d]))
   const declared=new Map()
 
   const result=admitAuthorContributions(envelope.contributionBytes,owner,
@@ -133,11 +141,15 @@ export function inspectAuthorPackage({envelope,...owner}){
         supportsContribution(address,scope,AUTHOR_FRONTEND)&&(
           address.family==='action'?actions.has(row.id):
           address.point==='form'?forms.has(row.id):
-          address.point==='skin'&&skinDecls.has(row.id)))
+          address.point==='skin'?skinDecls.has(row.id):
+          (address.point==='layout'||address.point==='workspace-preset')&&layoutDecls.has(row.id)))
       if(isDeclarative)return true
       if(!runtime)return false
       if(address.family==='view'){
         return runtime.views.has(row.id)&&supportsContribution(address,scope,AUTHOR_RUNTIME_DELIVERY)
+      }
+      if(address.family==='declaration'&&(address.point==='layout'||address.point==='workspace-preset')){
+        return supportsContribution(address,scope,AUTHOR_RUNTIME_DELIVERY)
       }
       if(address.family==='provider'||address.family==='service'){
         return Boolean(runtime.worker)&&supportsContribution(address,scope,AUTHOR_RUNTIME_DELIVERY)
@@ -161,10 +173,14 @@ export function inspectAuthorPackage({envelope,...owner}){
   }
 
   const packageId=projectionId('author-signed',canonicalJson([owner.publisher,owner.signingKey,owner.packageId]))
-  const panels=new Map(),settings=new Map(),links=[],services=[],runtimeCapabilities=[],companionViews=[]
+  const panels=new Map(),settings=new Map(),links=[],services=[],runtimeCapabilities=[],companionViews=[],layoutGrants=[]
   let composer
 
   for(const {id,family,point,scope} of result.contributions){
+    if(family==='declaration'&&(point==='layout'||point==='workspace-preset')){
+      layoutGrants.push({kind:'layout-grant',id,point,scope})
+      continue
+    }
     if(family==='service'&&searches.has(id)){
       services.push({kind:'service',id,records:searches.get(id).records})
       continue
@@ -244,6 +260,7 @@ export function inspectAuthorPackage({envelope,...owner}){
     ...companionViews,
     ...services,
     ...runtimeCapabilities,
+    ...layoutGrants,
   ]
   if(composer)contributions.push(composer)
   const completed=frontend

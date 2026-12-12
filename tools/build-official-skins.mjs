@@ -13,16 +13,16 @@ export const OFFICIAL_SKINS_SPEC = Object.freeze([
   {
     packageId: 'shiqi.skin.warm',
     id: 'warm',
-    version: '0.1.1',
-    name: '暖白主题',
+    version: '0.1.2',
+    name: '宣纸暖白',
     light: { paper: '#f6f4ee', raised: '#fdfcf9', soft: '#ece8df', ink: '#172624', muted: '#4e5c59', accent: '#0f766a', accentText: '#ffffff' },
     dark:  { paper: '#131b1a', raised: '#1b2524', soft: '#0d1312', ink: '#edf3f1', muted: '#9cb0ac', accent: '#45cbb9', accentText: '#081d1a' },
   },
   {
     packageId: 'shiqi.skin.night',
     id: 'night',
-    version: '0.2.0',
-    name: '夜间主题',
+    version: '0.2.1',
+    name: '玄墨夜青',
     light: { paper: '#161f1e', raised: '#1f2a29', soft: '#101716', ink: '#ecf3f1', muted: '#9eb2ae', accent: '#42ccb9', accentText: '#071e1a' },
     dark:  { paper: '#131a1a', raised: '#1b2424', soft: '#0c1111', ink: '#ebf2f0', muted: '#98aca8', accent: '#3fd0be', accentText: '#06201c' },
   },
@@ -97,7 +97,7 @@ function signCatalogEnvelope({ sequence, releases, keyId, catalogPrivateKeyPem, 
 
 async function main() {
   const root = resolve(import.meta.dirname, '..')
-  const outDir = resolve(root, '.workspace', 'artifacts', 'market-release-0.2.3')
+  const outDir = resolve(root, '.workspace', 'artifacts', 'market-release-0.2.4')
   const stageRoot = resolve(root, '.workspace', 'tmp', 'skin-build-stage')
   await rm(outDir, { recursive: true, force: true })
   await rm(stageRoot, { recursive: true, force: true })
@@ -115,9 +115,9 @@ async function main() {
   const prevSkinEnv = await (await fetch('https://github.com/canyexuanfan/17OS/releases/download/market-catalog/skin-catalog.json')).json()
   const prevSkinPayload = JSON.parse(Buffer.from(prevSkinEnv.payload, 'base64url').toString('utf8'))
 
-  // 1. Build shiqi.marketplace@0.2.3
+  // 1. Build shiqi.marketplace@0.2.4
   const marketBuilt = await buildMarketplacePackage({
-    version: '0.2.3',
+    version: '0.2.4',
     signer: keys.author,
     outDir,
   })
@@ -136,9 +136,19 @@ async function main() {
   }
   admitMarketplace(marketReleaseEntry, marketBuilt.archive, marketBuilt.signatureBytes)
 
-  // 2. Build all 8 official skin packages
+  // 2. Build only new official skin package versions (never overwrite an already-published version!)
+  const prevSkinByVer = new Map(prevSkinPayload.releases.map(r => [`${r.packageId}@${r.version}`, r]))
   const builtSkinReleases = []
+  const newlyBuiltFiles = [
+    `shiqi.marketplace-${marketBuilt.version}.s17plugin`,
+    `shiqi.marketplace-${marketBuilt.version}.s17plugin.sig.json`,
+  ]
   for (const spec of OFFICIAL_SKINS_SPEC) {
+    const existingEntry = prevSkinByVer.get(`${spec.packageId}@${spec.version}`)
+    if (existingEntry) {
+      builtSkinReleases.push(existingEntry)
+      continue
+    }
     const payloadDir = join(stageRoot, spec.id)
     await mkdir(payloadDir, { recursive: true })
     const skinBytes = encodeSkinAsset(spec)
@@ -179,13 +189,26 @@ async function main() {
     }
     admitSkinRelease(entry, archiveBytesBuf, sigBytesBuf)
     builtSkinReleases.push(entry)
+    newlyBuiltFiles.push(
+      `${spec.packageId}-${spec.version}.s17plugin`,
+      `${spec.packageId}-${spec.version}.s17plugin.sig.json`,
+    )
   }
   await rm(stageRoot, { recursive: true, force: true })
 
-  // 3. Sign skin-catalog.json (next sequence, keeping prior rollback entries)
-  const newSkinKeys = new Set(builtSkinReleases.map(r => `${r.packageId}@${r.version}`))
+  // 3. Sign skin-catalog.json (next sequence, keeping prior rollback entries bounded <= 16)
+  const newSkinByPkg = new Map(builtSkinReleases.map(r => [r.packageId, r]))
+  const priorSkinPerPkg = new Map()
+  for (const r of [...prevSkinPayload.releases].reverse()) {
+    const fresh = newSkinByPkg.get(r.packageId)
+    if (fresh && r.version !== fresh.version && !priorSkinPerPkg.has(r.packageId)) {
+      priorSkinPerPkg.set(r.packageId, r)
+    }
+  }
+  const maxPriorSkins = Math.max(0, 16 - builtSkinReleases.length)
+  const retainedPriorSkins = [...priorSkinPerPkg.values()].slice(0, maxPriorSkins)
   const mergedSkinReleases = [
-    ...prevSkinPayload.releases.filter(r => !newSkinKeys.has(`${r.packageId}@${r.version}`)),
+    ...retainedPriorSkins,
     ...builtSkinReleases,
   ]
   const nextSkinSeq = prevSkinPayload.sequence + 1
@@ -198,9 +221,12 @@ async function main() {
   const verifiedSkinCat = admitCatalog(skinCatalogBytes, skinSourceConfig)
   await writeFile(join(outDir, 'skin-catalog.json'), skinCatalogBytes)
 
-  // 4. Sign catalog.json (next sequence, keeping prior marketplace releases + 0.2.3)
+  // 4. Sign catalog.json (next sequence, keeping prior marketplace releases + 0.2.4 bounded <= 16)
+  const priorPlugins = prevPluginPayload.releases.filter(
+    r => `${r.packageId}@${r.version}` !== `${marketReleaseEntry.packageId}@${marketReleaseEntry.version}`
+  )
   const mergedPluginReleases = [
-    ...prevPluginPayload.releases.filter(r => `${r.packageId}@${r.version}` !== 'shiqi.marketplace@0.2.3'),
+    ...priorPlugins.slice(-15),
     marketReleaseEntry,
   ]
   const nextPluginSeq = prevPluginPayload.sequence + 1
@@ -215,6 +241,7 @@ async function main() {
 
   console.log(JSON.stringify({
     outDir,
+    newlyBuiltFiles,
     marketplace: {
       version: marketBuilt.version,
       bytes: marketBuilt.archive.length,

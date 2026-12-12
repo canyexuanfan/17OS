@@ -156,26 +156,90 @@ const OFFICIAL_METADATA={
   },
   'shiqi.conversation':{
     title:'对话工作台',
-    summary:'支持多轮草稿、执行过程追踪、文件变更对比与图片粘贴的对话主工作区。',
+    summary:'统一首页 AI 对话输入框与时间线工作区，支持多草稿记忆、图片粘贴、过程追踪与按需接入任意 Agent 核心。',
     overview:[
       '## 功能简介',
-      '对话工作台为十七°OS 提供完整的日常 AI 协作界面，支持多会话草稿保存、阅读位置记忆与实时工具调用查看。',
+      '对话工作台直接融入十七°OS 原生首页，为您提供「进程序即新建任务」的极简 AI 协作入口，并与右侧/底部分栏面板同屏并排协作。',
       '## 主要特性',
-      '- **多草稿与进度记忆**：切换不同会话时自动恢复上次滚动阅读位置与未发送草稿。',
-      '- **文件变更对照**：右侧检查器可直接查看单文件修改差异、计划步骤与终端输出。',
+      '- **完全物理与进程解耦**：未安装 Agent 核心时零空壳残留；接入任意 Agent 核心或对话管理插件后毫秒级动态挂载能力。',
+      '- **多草稿与阅读进度记忆**：切换不同任务时自动恢复未发送草稿与上次滚动位置，中断运行在重启后自动失败关闭保护。',
     ].join('\n'),
     licenseType:'proprietary',
     license:null,
     repositoryUrl:null,
-    category:'工作台',
+    category:'对话与会话',
     requestedPermissions:[],
+  },
+  'shiqi.sessions':{
+    title:'对话管理',
+    summary:'独立的多项目目录、会话树、置顶归档与任务检索插件，激活顶栏 [◧] 首页左栏与全局对话管理面板。',
+    overview:[
+      '## 功能简介',
+      '对话管理为十七°OS 提供跨项目的多会话组织、工作区目录绑定、置顶/归档回收站与万级会话毫秒级检索能力。',
+      '## 主要特性',
+      '- **顶栏 [◧] 空间联动**：启用后自动点亮宿主顶栏右上角 `[◧]` 空间槽位开关，随时收展 `252px` 首页项目与任务目录树。',
+      '- **独立进程与存储**：会话目录独立持久化于专属插件数据区，支持单装浏览管理或与对话工作台无缝热插拔协同。',
+    ].join('\n'),
+    licenseType:'proprietary',
+    license:null,
+    repositoryUrl:null,
+    category:'对话与会话',
+    requestedPermissions:[],
+  },
+  'shiqi.env.node':{
+    title:'Node.js 基础环境',
+    summary:'跨平台（Windows / macOS / Linux）自动检测与多源镜像免管理员静默补齐 Node.js & npm 运行时环境。',
+    overview:[
+      '## 功能简介',
+      '为 Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode 及各类 `npx` MCP 工具提供开箱即用的底层 Node.js 与 npm 运行时支撑。',
+      '## 主要特性',
+      '- **全平台深度探测**：自动扫描系统 PATH、nvm、fnm、Volta、Homebrew 等安装路径，图形界面冷启动不漏检。',
+      '- **缺失即多源自动静默安装**：本机未安装或版本低于 v18 时，无需弹窗打断，后台自动优选国内高速镜像（淘宝 npmmirror / 华为云 / 腾讯云 / 清华 TUNA / 官方源自动回退）下载官方便携版并强校验 `SHASUMS256` 解压至十七°OS 数据目录，不写 C 盘、不污染系统环境变量。',
+    ].join('\n'),
+    licenseType:'open-source',
+    license:'MIT',
+    repositoryUrl:'https://github.com/canyexuanfan/17OS',
+    category:'运行环境',
+    requestedPermissions:['network.https','process.spawn'],
+  },
+  'shiqi.env.git':{
+    title:'Git 基础环境',
+    summary:'跨平台自动识别与多源镜像免管理员静默部署便携版 Git 及 Git Bash（自动规避 macOS Xcode 弹窗与 WSL 空壳）。',
+    overview:[
+      '## 功能简介',
+      '为 Git 版本管理面板及 Claude Code（`CLAUDE_CODE_GIT_BASH_PATH`）、Codex 等全部 Agent CLI 提供可靠的跨系统 Git 与 POSIX Bash 环境。',
+      '## 主要特性',
+      '- **零弹窗安全探测**：自动过滤 Windows `System32\\bash.exe` WSL 空壳与未装 Xcode CLT 时的 macOS `/usr/bin/git` 系统弹窗桩。',
+      '- **六端便携包多源自动补齐**：检测到缺失时后台自动从国内高速镜像与官方源回退下载校验便携版 Git（Windows 部署含完整 Git Bash 的 PortableGit，macOS / Linux 部署自包含可重定位 Git 与 CA 证书），开箱即用。',
+    ].join('\n'),
+    licenseType:'open-source',
+    license:'MIT',
+    repositoryUrl:'https://github.com/canyexuanfan/17OS',
+    category:'运行环境',
+    requestedPermissions:['network.https','process.spawn'],
+  },
+  'shiqi.git':{
+    title:'Git 版本管理',
+    summary:'首页内嵌式可视化 Git 工作台面板：暂存区/工作区双域变更、双列行号 Diff、贝塞尔分支合并图谱与多 Agent Worktree 管理。',
+    overview:[
+      '## 功能简介',
+      '专为 AI 辅助研发打造的首页分栏 Git 版本管理面板，通过顶栏右上角 `[◨]` 右栏或 `[⬓]` 底栏即可与首页对话同屏并排打开，也可一键 `[⤢]` 扩大化铺满整个首页。',
+      '## 主要特性',
+      '- **双域变更与精细 Diff**：清晰拆分暂存区与工作区修改，支持单文件双列行号 Unified Diff 检视、二次确认放弃修改与快捷 Commit / Amend。',
+      '- **DAG 提交分支图谱与隔离 Worktree**：内置三次贝塞尔 SVG 分支拓扑图、Stash 贮藏及 `GIT_LFS_SKIP_SMUDGE=1` 轻量 Worktree 创建；安装 `Git 基础环境` 后在裸机亦可零配置运行。',
+    ].join('\n'),
+    licenseType:'open-source',
+    license:'MIT',
+    repositoryUrl:'https://github.com/canyexuanfan/17OS',
+    category:'开发与创作',
+    requestedPermissions:['process.spawn','workspace.read','workspace.write'],
   },
 }
 
 const isDeliveredPluginRecord=record=>record?.delivery===AUTHOR_DECLARATION||
   record?.delivery===AUTHOR_RUNTIME_DELIVERY||record?.delivery===OFFICIAL_PLUGIN
 
-function publicCommunityEntry({archiveSignature,catalog,previous,uiActivation,uiSettings,...entry}){
+function publicCommunityEntry({archiveSignature,catalog,catalogDigest,previous,uiActivation,uiSettings,...entry}){
   return previous?{...entry,previousVersion:previous.version}:entry
 }
 
@@ -187,7 +251,8 @@ function publicProjection(row,entry){
     return {...action,lease}
   }
   if(row.kind==='service'||row.kind==='skin'||row.kind==='runtime-capability'||
-    row.kind==='conversation-tab'||row.kind==='artifact'||row.kind==='open-file')return
+    row.kind==='conversation-tab'||row.kind==='artifact'||row.kind==='open-file'||
+    row.kind==='layout-grant')return
   if(row.delivery===AUTHOR_RUNTIME_DELIVERY){
     return lease?{...row,lease}:undefined
   }
@@ -215,7 +280,7 @@ const marketRecordDigests=state=>[state.active,state.previous]
 const marketSummary=verified=>verified?{version:verified.version,sha256:verified.sha256,search:verified.search}:null
 
 function projectOfficialRelease(id,row){
-  const meta=OFFICIAL_METADATA[row.packageId]
+  const meta={...(OFFICIAL_METADATA[row.packageId]??{}),...(row.meta??{})}
   const isSkin=isAuthorSkin(row.packageId)
   const skinName={'shiqi.skin.warm':'宣纸暖白','shiqi.skin.night':'玄墨夜青'}[row.packageId]
   return {
@@ -227,14 +292,14 @@ function projectOfficialRelease(id,row){
     packageSha256:row.packageSha256,
     sourceUrl:row.source,
     supported:row.packageId===MARKETPLACE?marketInterfaceVersion(row.version):true,
-    title:meta?.title??(isSkin?(skinName??('主题外观 · '+row.packageId.slice('shiqi.skin.'.length))):row.packageId),
-    summary:meta?.summary??(isSkin?'十七°OS 官方设计的界面配色主题包，零系统权限即可安全切换。':'十七°OS 官方发布与维护的功能扩展插件。'),
-    overview:meta?.overview??'',
-    licenseType:meta?.licenseType??'proprietary',
-    license:meta?.license??null,
-    repositoryUrl:meta?.repositoryUrl??null,
-    category:meta?.category??(isSkin?'主题外观':'官方插件'),
-    requestedPermissions:meta?.requestedPermissions??[],
+    title:meta.title??(isSkin?(skinName??('主题外观 · '+row.packageId.slice('shiqi.skin.'.length))):row.packageId),
+    summary:meta.summary??(isSkin?'十七°OS 官方设计的界面配色主题包，零系统权限即可安全切换。':'十七°OS 官方发布与维护的功能扩展插件。'),
+    overview:meta.overview??'',
+    licenseType:meta.licenseType??'proprietary',
+    license:meta.license??null,
+    repositoryUrl:meta.repositoryUrl??null,
+    category:meta.category??(isSkin?'主题外观':'官方插件'),
+    requestedPermissions:meta.requestedPermissions??[],
   }
 }
 
@@ -248,7 +313,7 @@ export class Marketplace {
   #directory
   #skinDirectory
   constructor({store,source,skinSource=null,fetcher,archives,marketArchives,communityCatalog=new Map(),communitySkinCatalog=new Map(),
-    catalogCache=null,skinCatalogCache=null,now=Date.now}){
+    catalogCache=null,skinCatalogCache=null,onDownloadProgress=null,now=Date.now}){
     this.store=store
     this.source=source
     this.skinSource=skinSource
@@ -259,7 +324,37 @@ export class Marketplace {
     this.skinCatalogCache=skinCatalogCache
     this.archives=archives
     this.marketArchives=marketArchives
+    this.onDownloadProgress=typeof onDownloadProgress==='function'?onDownloadProgress:null
     this.now=now
+  }
+  #progressReporter(scope,packageId,version=null){
+    if(!this.onDownloadProgress)return null
+    const startedAt=Date.now()
+    let lastEmitAt=0
+    return (ev={})=>{
+      try{
+        const nowMs=Date.now()
+        const phase=ev.phase||'downloading'
+        const done=Math.max(0,Number(ev.downloadedBytes)||0)
+        const total=Math.max(0,Number(ev.totalBytes)||0)
+        const isEdge=phase!=='downloading'||done===0||(total>0&&done>=total)
+        if(!isEdge&&nowMs-lastEmitAt<90)return
+        lastEmitAt=nowMs
+        const elapsedMs=Math.max(1,nowMs-startedAt)
+        const speedBps=elapsedMs>=80&&done>0?Math.round((done*1000)/elapsedMs):0
+        const percent=total>0?Math.min(100,Math.round((done/total)*100)):null
+        this.onDownloadProgress({
+          scope,
+          packageId,
+          version,
+          phase,
+          downloadedBytes:done,
+          totalBytes:total,
+          percent,
+          speedBps,
+        })
+      }catch{}
+    }
   }
   async #installedWitness(record){
     if(!record)return null
@@ -451,7 +546,7 @@ export class Marketplace {
     const entries=installedDockContributions({installed:verified?.uiFiles?marketSummary(verified):null,enabled:state.enabled})
     const authors=[...(state.community??[])].reverse()
       .filter(row=>row.enabled&&isDeliveredPluginRecord(row))
-      .slice(0,AUTHOR_VIEW_PACKAGES+AUTHOR_RUNTIME_PACKAGES)
+      .slice(0,AUTHOR_VIEW_PACKAGES+AUTHOR_RUNTIME_PACKAGES+64)
     for(const entry of authors){
       if(!live())return []
       try{
@@ -468,10 +563,13 @@ export class Marketplace {
     const archive=await this.archives.read(entry.sha256,byteBudget)
     let verified
     if(entry.delivery===OFFICIAL_PLUGIN){
-      if(typeof entry.catalog!=='string'||typeof entry.archiveSignature!=='string'||
+      if((typeof entry.catalogDigest!=='string'&&typeof entry.catalog!=='string')||typeof entry.archiveSignature!=='string'||
         !Number.isSafeInteger(entry.installedAt)||entry.installedAt>this.now())
         throw Error('invalid official plugin witness')
-      const proof=admitCatalog(Buffer.from(entry.catalog,'base64'),this.source,entry.installedAt)
+      const catalogBytes=typeof entry.catalogDigest==='string'
+        ?await this.archives.read(entry.catalogDigest,CATALOG_LIMIT)
+        :Buffer.from(entry.catalog,'base64')
+      const proof=admitCatalog(catalogBytes,this.source,entry.installedAt)
       const release=proof.entries.get(entry.releaseId)
       if(!release||release.packageSha256!==entry.sha256)throw Error('installed official plugin is not signed')
       verified=admitOfficialPluginArchive(release,archive,Buffer.from(entry.archiveSignature,'base64'))
@@ -757,7 +855,10 @@ export class Marketplace {
         throw Error('catalog changed before skin install')
       const release=catalog.entries.get(plan.releaseId)
       const activeSource=plan.fromDedicatedSkinCatalog?this.skinSource:this.source
-      const {archive,signature}=await acquireSkinRelease(release,AbortSignal.timeout(30000),this.fetcher,activeSource)
+      const report=this.#progressReporter('market-install',plan.packageId,release.version)
+      report?.({phase:'starting',downloadedBytes:0,totalBytes:release.archiveBytes})
+      const {archive,signature}=await acquireSkinRelease(release,AbortSignal.timeout(30000),this.fetcher,activeSource,report)
+      report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
       const installedAt=this.now()
       if(installedAt>=catalog.expires)throw Error('catalog expired during skin install')
       const record={packageId:plan.packageId,version:release.version,signingKey:release.signingKey,
@@ -829,14 +930,19 @@ export class Marketplace {
       if(!catalog||catalog!==this.#catalog||!matchesWatermark(catalog,state.watermark)||this.now()>=catalog.expires)
         throw Error('catalog changed before official plugin install')
       const release=catalog.entries.get(plan.releaseId)
-      const {archive,signature,verified}=await acquireOfficialPlugin(release,AbortSignal.timeout(30000),this.fetcher,this.source)
+      const report=this.#progressReporter('market-install',plan.packageId,release.version)
+      report?.({phase:'starting',downloadedBytes:0,totalBytes:release.archiveBytes})
+      const {archive,signature,verified}=await acquireOfficialPlugin(release,AbortSignal.timeout(30000),this.fetcher,this.source,report)
       inspectAuthorPackage(verified)
+      report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
       const installedAt=this.now()
       if(installedAt>=catalog.expires)throw Error('catalog expired during official plugin install')
       if(await this.archives.put(verified.sha256,archive))onStaged(verified.sha256)
+      if(await this.archives.put(catalog.hash,catalog.bytes))onStaged(catalog.hash)
       const meta=projectOfficialRelease(plan.releaseId,release)
       const {previous,uiSettings,...installedWitness}=current??{}
       if(previous?.sha256)obsolete.push(previous.sha256)
+      if(previous?.catalogDigest)obsolete.push(previous.catalogDigest)
       const record={
         packageId:plan.packageId,
         version:release.version,
@@ -855,7 +961,7 @@ export class Marketplace {
         delivery:OFFICIAL_PLUGIN,
         releaseId:plan.releaseId,
         sha256:verified.sha256,
-        catalog:catalog.bytes.toString('base64'),
+        catalogDigest:catalog.hash,
         archiveSignature:signature.toString('base64'),
         uiActivation:randomUUID(),
         installedAt,
@@ -868,6 +974,7 @@ export class Marketplace {
     }else if(plan.action==='rollback'){
       await this.#inspectStoredPlugin(current.previous)
       if(current.sha256)obsolete.push(current.sha256)
+      if(current.catalogDigest)obsolete.push(current.catalogDigest)
       records[index]={
         ...current.previous,
         enabled:current.enabled,
@@ -876,7 +983,9 @@ export class Marketplace {
       }
     }else if(plan.action==='uninstall'){
       if(current.sha256)obsolete.push(current.sha256)
+      if(current.catalogDigest)obsolete.push(current.catalogDigest)
       if(current.previous?.sha256)obsolete.push(current.previous.sha256)
+      if(current.previous?.catalogDigest)obsolete.push(current.previous.catalogDigest)
       records.splice(index,1)
     }else{
       if(plan.action==='enable')await this.#inspectStoredPlugin(current)
@@ -886,13 +995,15 @@ export class Marketplace {
   }
 
   async inspectCommunity(sourceUrl,live=()=>true,expectedKind='plugin'){
-    return this.#inspectCommunity(signal=>acquireAndVerifyCommunityPlugin(sourceUrl,signal,this.fetcher),live,expectedKind)
+    const report=this.#progressReporter('market-install','community',null)
+    return this.#inspectCommunity(signal=>acquireAndVerifyCommunityPlugin(sourceUrl,signal,this.fetcher,report),live,expectedKind)
   }
   async inspectCommunityListing(packageId,live=()=>true,expectedKind='plugin'){
     const dir=expectedKind==='skin'?await this.#communitySkinDirectory():await this.#communityDirectory()
     const listing=dir?.get(packageId)
     if(!listing||listing.previewOnly)throw Error(expectedKind==='skin'?'未在第三方皮肤目录中找到该皮肤包':'该条目没有十七°OS 签名适配包')
-    return this.#inspectCommunity(signal=>acquireCommunityRelease(listing,signal,this.fetcher),live,expectedKind)
+    const report=this.#progressReporter('market-install',listing.packageId,listing.version)
+    return this.#inspectCommunity(signal=>acquireCommunityRelease(listing,signal,this.fetcher,report),live,expectedKind)
   }
   async #inspectCommunity(acquire,live,expectedKind='plugin'){
     if(this.#busy)throw Error('market transaction is busy')
@@ -993,9 +1104,12 @@ export class Marketplace {
     if(!plan||plan.id!==id||this.now()>=plan.expires||!live())throw Error('confirmation expired')
     this.#plan=undefined
     this.#busy=true
-    let stagedDigest
+    const stagedDigests=[]
     const obsolete=[]
     const stagedMarket=[]
+    const isCommunityDigestRetained=(list,digest)=>Boolean(list?.some(item=>
+      item.sha256===digest||item.catalogDigest===digest||
+      item.previous?.sha256===digest||item.previous?.catalogDigest===digest))
     try{
       const state=await this.store.read()
       if(state.revision!==plan.revision)throw Error('plugin state changed')
@@ -1003,14 +1117,14 @@ export class Marketplace {
       if(plan.scope==='skin'){
         next={...next,community:await this.#commitSkin(plan,state)}
       }else if(plan.scope==='official-plugin'){
-        next={...next,community:await this.#commitOfficialPlugin(plan,state,obsolete,digest=>{stagedDigest=digest})}
+        next={...next,community:await this.#commitOfficialPlugin(plan,state,obsolete,digest=>{stagedDigests.push(digest)})}
       }else if(plan.scope==='community'){
         const list=[...(state.community??[])]
         if(plan.action==='install'||plan.action==='upgrade'){
           const c=plan.candidate
           const idx=list.findIndex(item=>item.packageId===c.packageId)
           if(!this.archives||!plan.envelope)throw Error('第三方签名包存储不可用')
-          if(await this.archives.put(c.sha256,plan.envelope.archive))stagedDigest=c.sha256
+          if(await this.archives.put(c.sha256,plan.envelope.archive))stagedDigests.push(c.sha256)
           const {previous,uiSettings,...installed}=idx>=0?list[idx]:{}
           if(previous)obsolete.push(previous.sha256)
           const record={
@@ -1074,7 +1188,10 @@ export class Marketplace {
         const signed=plan.catalog,release=signed.entries.get(plan.releaseId)
         if(signed!==this.#catalog||signed.hash!==state.watermark?.hash||this.now()>=signed.expires)
           throw Error('catalog changed before install')
-        const {archive,signature,projection}=await acquireMarketplace(release,AbortSignal.timeout(30000),this.fetcher,this.source)
+        const report=this.#progressReporter('market-bootstrap',MARKETPLACE,release.version)
+        report?.({phase:'starting',downloadedBytes:0,totalBytes:release.archiveBytes})
+        const {archive,signature,projection}=await acquireMarketplace(release,AbortSignal.timeout(30000),this.fetcher,this.source,report)
+        report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
         if((plan.migration||marketInterfaceVersion(release.version))&&!projection.uiFiles)
           throw Error('this market release has no signed interface')
         if(state.active){
@@ -1110,8 +1227,8 @@ export class Marketplace {
           if(!retained.includes(digest))await this.marketArchives.remove(digest).catch(()=>{})
         }
       }
-      for(const digest of obsolete){
-        if(this.archives&&!next.community?.some(item=>item.sha256===digest||item.previous?.sha256===digest))
+      for(const digest of new Set(obsolete)){
+        if(this.archives&&!isCommunityDigestRetained(next.community,digest))
           await this.archives.remove(digest).catch(()=>{})
       }
       return this.status(true)
@@ -1125,10 +1242,14 @@ export class Marketplace {
           }
         }
       }
-      if(stagedDigest&&this.archives){
+      if(stagedDigests.length&&this.archives){
         const observed=await this.store.read().catch(()=>null)
-        if(observed&&!(observed.community??[]).some(item=>item.sha256===stagedDigest||item.previous?.sha256===stagedDigest))
-          await this.archives.remove(stagedDigest).catch(()=>{})
+        if(observed){
+          for(const digest of new Set(stagedDigests)){
+            if(!isCommunityDigestRetained(observed.community,digest))
+              await this.archives.remove(digest).catch(()=>{})
+          }
+        }
       }
       throw error
     }finally{this.#busy=false}

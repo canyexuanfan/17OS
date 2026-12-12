@@ -41,8 +41,10 @@
   position: relative;
   min-width: 0;
   min-height: 0;
+  width: 100%;
   height: 100%;
   overflow: hidden;
+  pointer-events: none;
 }
 
 .workspace-dock > .dock-pane {
@@ -55,49 +57,421 @@
   background: var(--paper);
   border-left: 1px solid var(--line);
   border-top: 1px solid var(--line);
+  pointer-events: auto;
+}
+
+.workspace-dock > .dock-pane.is-maximized-pane {
+  border-left: 0;
+  border-top: 0;
+  z-index: 6;
 }
 
 .dock-panel-controls {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
-  padding: 7px 12px;
-  background: color-mix(in srgb, var(--raised) 72%, var(--paper));
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 35px;
+  padding: 4px 8px;
+  background: color-mix(in srgb, var(--raised) 74%, var(--paper));
   border-bottom: 1px solid var(--line);
 }
 
-.dock-panel-controls button {
-  min-height: 25px;
-  padding: 2px 9px;
-  font-size: calc(12 * 1rem / 14);
-  border-radius: 6px;
+.dock-pane-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-x: auto;
 }
 
-.dock-panel-controls select {
-  height: 25px;
-  padding: 0 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
+.dock-pane-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 210px;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--soft);
+  transition: background 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.dock-pane-tab-chip.is-active {
   background: var(--raised);
-  font: inherit;
+  border-color: var(--line);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.dock-pane-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
   font-size: calc(12 * 1rem / 14);
+  font-weight: 620;
+  cursor: grab;
+}
+
+.dock-pane-tab-btn:hover:enabled {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.dock-pane-tab-btn svg {
+  width: 13.5px;
+  height: 13.5px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dock-pane-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-pane-tab-close {
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+}
+
+.dock-pane-tab-close:hover:enabled {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.dock-pane-tab-close svg {
+  width: 11.5px;
+  height: 11.5px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+
+.dock-pane-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.dock-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 25px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--soft);
+}
+
+.dock-icon-btn:hover:enabled {
+  background: var(--tint);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: var(--accent);
+}
+
+.dock-icon-btn.is-active {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.dock-icon-btn.is-active:hover:enabled {
+  background: var(--tint-strong);
+  color: var(--accent-hover);
+}
+
+.dock-icon-btn.is-close:hover:enabled {
+  background: var(--danger-bg);
+  border-color: var(--danger-edge);
+  color: var(--danger-ink);
+}
+
+.dock-icon-btn svg {
+  width: 14.5px;
+  height: 14.5px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .dock-drag-label {
   min-width: 0;
   margin-inline-end: auto;
-  font-size: calc(13 * 1rem / 14);
+  padding-inline-start: 4px;
+  font-size: calc(12.5 * 1rem / 14);
   font-weight: 650;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
-  cursor: grab;
+  white-space: nowrap;
+}
+
+/* Add-Tab Popover */
+.dock-add-popover {
+  position: absolute;
+  top: 34px;
+  left: 8px;
+  z-index: 25;
+  min-width: 220px;
+  max-width: min(300px, calc(100% - 16px));
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+  display: grid;
+  gap: 3px;
+}
+
+.dock-add-popover[hidden] {
+  display: none !important;
+}
+
+.dock-add-popover-head {
+  padding: 4px 8px 5px;
+  font-size: calc(11 * 1rem / 14);
+  font-weight: 660;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.dock-add-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  color: var(--ink);
+  font-size: calc(12.5 * 1rem / 14);
+}
+
+.dock-add-option:hover:enabled {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.dock-add-option-ver {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: calc(11 * 1rem / 14);
+  color: var(--muted);
+}
+
+.dock-add-empty {
+  padding: 10px 8px;
+  margin: 0;
+  font-size: calc(12 * 1rem / 14);
+  color: var(--soft);
+}
+
+/* Empty-Pane Installed Plugin Picker */
+.dock-empty-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dock-empty-sub {
+  margin: 0;
+  font-size: calc(12.2 * 1rem / 14);
+  color: var(--soft);
+  line-height: 1.5;
+}
+
+.dock-empty-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 9px;
+}
+
+.dock-plugin-pick-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--ink);
+  text-align: left;
+  box-shadow: var(--shadow-sm);
+}
+
+.dock-plugin-pick-card:hover:enabled {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+  box-shadow: var(--shadow-card);
+}
+
+.dock-plugin-pick-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.dock-plugin-pick-card:hover:enabled .dock-plugin-pick-icon {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.dock-plugin-pick-icon svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dock-plugin-pick-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dock-plugin-pick-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(13 * 1rem / 14);
+  font-weight: 660;
+  color: inherit;
+}
+
+.dock-plugin-pick-ver {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: calc(10.5 * 1rem / 14);
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--soft);
+}
+
+.dock-plugin-pick-desc {
+  font-size: calc(11.8 * 1rem / 14);
+  color: var(--soft);
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dock-empty-zero {
+  margin: auto 0;
+  padding: 20px 14px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--line-strong);
+  background: color-mix(in srgb, var(--raised) 65%, var(--paper));
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.dock-empty-zero strong {
+  font-size: calc(13.5 * 1rem / 14);
+  color: var(--ink);
+}
+
+.dock-empty-zero p {
+  margin: 0;
+  max-width: 340px;
+  font-size: calc(12.2 * 1rem / 14);
+  color: var(--soft);
+}
+
+/* Draggable Splitters */
+.dock-resizer {
+  position: absolute;
+  z-index: 9;
+  pointer-events: auto;
+  background: transparent;
+  transition: background 130ms var(--ease-out);
+}
+
+.dock-resizer.is-vertical {
+  width: 8px;
+  margin-left: -4px;
+  cursor: col-resize;
+}
+
+.dock-resizer.is-horizontal {
+  height: 8px;
+  margin-top: -4px;
+  cursor: row-resize;
+}
+
+.dock-resizer:hover,
+.dock-resizer.is-dragging {
+  background: color-mix(in srgb, var(--accent) 36%, transparent);
+  color: var(--accent);
 }
 
 .dock-panel-details {
   overflow: auto;
   padding: 24px;
+}
+
+.dock-panel-details > .dock-panel-controls {
+  margin-top: 10px;
+  padding: 6px 0 0;
+  background: transparent;
+  border-bottom: 0;
+  justify-content: flex-start;
 }
 
 .dock-panel-runtime {
@@ -113,12 +487,16 @@
     display: flex;
     flex-direction: column;
     overflow: auto;
+    pointer-events: auto;
   }
   .workspace-dock > .dock-pane {
     position: relative;
     inset: auto !important;
     width: 100% !important;
     height: auto !important;
-    min-height: 220px;
+    min-height: 240px;
+  }
+  .dock-resizer {
+    display: none !important;
   }
 }

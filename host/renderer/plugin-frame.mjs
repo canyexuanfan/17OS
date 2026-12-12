@@ -2,7 +2,14 @@ import {SHELL_SKIN_CSS_PROPS} from '../../plugins/sdk/skin-contract.mjs'
 import {shellText} from './ui-text.mjs'
 
 const mountedFrames=new Set()
-const shellActions=new Set(['copyText','notice','toggleRail','setStageExpanded'])
+const shellActions=new Set([
+  'copyText',
+  'notice',
+  'toggleRail',
+  'setStageExpanded',
+  'getHomeDockLayout',
+  'applyHomeDockLayout',
+])
 const rpcActions=new Set(['check','callSelf','listProviders','callProvider'])
 
 export function syncAllPluginFramesAppearance(){
@@ -27,7 +34,9 @@ export function createPluginFrame({
   record,
   onToggleRail=null,
   onStageExpanded=null,
+  onHomeSidebarState=null,
   onStateChange=null,
+  layoutBridge=null,
   frameClass='',
 }){
   const frame=document.createElement('iframe')
@@ -78,6 +87,14 @@ export function createPluginFrame({
       onStageExpanded?.(Boolean(payload?.expanded))
       return true
     }
+    if(action==='getHomeDockLayout'){
+      if(!ui.canManageLayout||!layoutBridge?.get)throw Error('plugin layout preset permission denied')
+      return layoutBridge.get()
+    }
+    if(action==='applyHomeDockLayout'){
+      if(!ui.canManageLayout||!layoutBridge?.apply)throw Error('plugin layout preset permission denied')
+      return layoutBridge.apply(payload)
+    }
     throw Error('invalid plugin shell action')
   }
 
@@ -89,6 +106,8 @@ export function createPluginFrame({
       version:ui.version,
       contributionId:ui.contributionId,
       entryPath:ui.entryPath,
+      canManageLayout:Boolean(ui.canManageLayout&&layoutBridge),
+      hostHandlesHomeSidebar:Boolean(onHomeSidebarState),
       appearance:snapshotAppearance(),
       loadingCopy:shellText('plugin.loading'),
       errorCopy:shellText('plugin.loadFailed'),
@@ -100,6 +119,13 @@ export function createPluginFrame({
     if(data.kind==='plugin-state'){
       guestBusy=Boolean(data.busy)
       emitState()
+      return
+    }
+    if(data.kind==='plugin-home-sidebar'){
+      onHomeSidebarState?.({
+        available:Boolean(data.available),
+        open:Boolean(data.available&&data.open),
+      })
       return
     }
     if(!Number.isSafeInteger(data.id)||data.id<1||typeof data.action!=='string')return
@@ -134,6 +160,11 @@ export function createPluginFrame({
     contributionId:ui.contributionId,
     frame,
     isBusy,
+    toggleHomeSidebar(){
+      if(open){
+        try{channel.port1.postMessage({kind:'plugin-toggle-home-sidebar'})}catch{}
+      }
+    },
     syncAppearance(){
       if(open){
         try{channel.port1.postMessage({kind:'plugin-appearance',appearance:snapshotAppearance()})}catch{}
@@ -149,6 +180,7 @@ export function createPluginFrame({
       channel.port2.close()
       frame.remove()
       onStageExpanded?.(false)
+      onHomeSidebarState?.({available:false,open:false})
       void bridge.closePluginView(ui.token).catch(()=>{})
       emitState()
     },

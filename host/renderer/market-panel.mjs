@@ -21,6 +21,7 @@ export function sanitizeSnapshot(raw){
     skinTab:validTab(raw.skinTab)?raw.skinTab:'official',
     tab:validTab(raw.tab)?raw.tab:'official',
     licenseFilter:['all','open-source','proprietary','official','community'].includes(raw.licenseFilter)?raw.licenseFilter:'all',
+    categoryFilter:typeof raw.categoryFilter==='string'&&/^[a-z0-9-]{1,32}$/.test(raw.categoryFilter)?raw.categoryFilter:'all',
     query:typeof raw.query==='string'?raw.query.slice(0,120):'',
     urlDrawerOpen:Boolean(raw.urlDrawerOpen),
     pendingUrl:typeof raw.pendingUrl==='string'?raw.pendingUrl.slice(0,512):'',
@@ -38,6 +39,11 @@ export function createMarketFrame({ui,bridge,initialRoute,initialState,appearanc
   frame.src=ui.url
   const channel=new MessageChannel()
   let open=true,pending=0,taskPending=0,guestBusy=false,lastSnapshot=sanitizeSnapshot(initialState)
+  const unsubProgress=bridge.onDownloadProgress?.(progress=>{
+    if(open&&progress&&(progress.scope==='market-install'||progress.scope==='market-bootstrap')){
+      try{channel.port1.postMessage({kind:'market-download-progress',progress})}catch{}
+    }
+  })??null
   const live=()=>open
   const isBusy=()=>open&&(guestBusy||taskPending>0)
   function emitState(){
@@ -107,6 +113,7 @@ export function createMarketFrame({ui,bridge,initialRoute,initialState,appearanc
     dispose(){
       open=false
       guestBusy=false
+      unsubProgress?.()
       channel.port1.close()
       channel.port2.close()
       frame.remove()

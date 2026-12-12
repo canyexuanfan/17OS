@@ -1,5 +1,6 @@
 // Runs inside the opaque market frame. The initial MessagePort comes only from the shell.
 const pending=new Map()
+const progressListeners=new Set()
 let port,nextId=0,appearanceState={skins:[]},activeController=null
 
 function request(method,...args){
@@ -63,6 +64,12 @@ function accept(event){
       updateAppearance(data.appearance)
       return
     }
+    if(data?.kind==='market-download-progress'){
+      for(const fn of [...progressListeners]){
+        try{fn(data.progress)}catch{}
+      }
+      return
+    }
     if(data?.kind==='market-navigate'){
       if(data.appearance)updateAppearance(data.appearance)
       activeController?.navigateRoute?.(data.route||{})
@@ -90,7 +97,14 @@ async function mount({version,initialRoute,initialState}){
   const show=(_title,content)=>area.replaceChildren(content)
   const methods=['marketStatus','catalog','prepare','inspectCommunity','inspectCommunityListing',
     'prepareCommunity','apply','search','verifiedSkins','cancel','copyText']
-  const bridge=Object.freeze(Object.fromEntries(methods.map(method=>[method,(...args)=>request(method,...args)])))
+  const bridge=Object.freeze({
+    ...Object.fromEntries(methods.map(method=>[method,(...args)=>request(method,...args)])),
+    onDownloadProgress:listener=>{
+      if(typeof listener!=='function')return ()=>{}
+      progressListeners.add(listener)
+      return ()=>progressListeners.delete(listener)
+    },
+  })
   const platform={record:text=>void request('notice',text).catch(()=>{})}
   const controller=createMarketController({
     bridge,

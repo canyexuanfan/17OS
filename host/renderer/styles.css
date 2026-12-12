@@ -183,6 +183,56 @@ header img {
   color: var(--accent);
 }
 
+.chrome-button[aria-pressed="true"]:hover:enabled,
+.chrome-button[aria-expanded="true"]:hover:enabled {
+  background: var(--tint-strong);
+  color: var(--accent-hover);
+}
+
+.home-slot-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.home-slot-toggles[hidden],
+.slot-toggle-btn[hidden] {
+  display: none !important;
+}
+
+.slot-toggle-btn svg {
+  width: 16.5px;
+  height: 16.5px;
+}
+
+.slot-toggle-btn svg .slot-fill {
+  fill: transparent;
+  stroke: none;
+  opacity: 0;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.slot-toggle-btn[aria-pressed="true"] svg .slot-fill {
+  fill: currentColor;
+  opacity: 1;
+}
+
+.home-slot-divider {
+  display: inline-block;
+  width: 1px;
+  height: 15px;
+  margin: 0 4px 0 2px;
+  background: var(--line-strong);
+}
+
+body.is-dock-resizing {
+  user-select: none !important;
+}
+
+body.is-dock-resizing iframe {
+  pointer-events: none !important;
+}
+
 .chrome-search-pill {
   display: inline-flex;
   align-items: center;
@@ -376,8 +426,19 @@ main:not(:has(> :not([hidden]))) {
   container: landing / inline-size;
 }
 
-.center:has(main > :not([hidden])) .zero-stage {
-  display: none;
+.zero-stage[hidden],
+.center:has(main > :not(.workspace-dock):not([hidden])) .zero-stage {
+  display: none !important;
+}
+
+.center.has-home-dock-panes .zero-stage {
+  position: absolute;
+  z-index: 1;
+}
+
+main:has(> .workspace-dock:not([hidden])):not(:has(> :not(.workspace-dock):not([hidden]))) {
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .zero-stage-inner {

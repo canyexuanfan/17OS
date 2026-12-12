@@ -20,6 +20,30 @@
     <strong class="brand-wordmark"><span>十七°OS</span><span class="brand-edition-dot" aria-hidden="true"></span></strong>
     <div data-slot="top"></div>
     <div class="title-actions">
+      <div id="home-slot-toggles" class="home-slot-toggles" role="group" aria-label="首页工作台分栏开关">
+        <button id="toggle-home-left" class="chrome-button slot-toggle-btn" type="button" aria-pressed="false" aria-label="展开对话管理左栏" title="展开对话管理左栏" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path class="slot-fill" d="M5.5 4.5H9.5v15H5.5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z"/>
+            <rect class="slot-outline" x="3.5" y="4.5" width="17" height="15" rx="2"/>
+            <path class="slot-line" d="M9.5 4.5v15"/>
+          </svg>
+        </button>
+        <button id="toggle-home-bottom" class="chrome-button slot-toggle-btn" type="button" aria-pressed="false" aria-label="打开首页底栏面板" title="打开首页底栏面板">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path class="slot-fill" d="M3.5 14h17v3.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>
+            <rect class="slot-outline" x="3.5" y="4.5" width="17" height="15" rx="2"/>
+            <path class="slot-line" d="M3.5 14h17"/>
+          </svg>
+        </button>
+        <button id="toggle-home-right" class="chrome-button slot-toggle-btn" type="button" aria-pressed="false" aria-label="打开首页右栏面板" title="打开首页右栏面板">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path class="slot-fill" d="M14.5 4.5h4a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-4z"/>
+            <rect class="slot-outline" x="3.5" y="4.5" width="17" height="15" rx="2"/>
+            <path class="slot-line" d="M14.5 4.5v15"/>
+          </svg>
+        </button>
+        <span class="home-slot-divider" aria-hidden="true"></span>
+      </div>
       <button id="top-search" class="chrome-search-pill" type="button" aria-label="搜索" title="全局命令与搜索 · Ctrl K">
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
         <span>搜索或跳转…</span>

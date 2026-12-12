@@ -2,6 +2,7 @@
 // All capabilities flow exclusively through the Shell-provided MessagePort.
 const pending=new Map()
 const appearanceListeners=new Set()
+const homeSidebarToggleListeners=new Set()
 let port=null
 let nextId=0
 let appearanceState={scheme:'light',highContrast:false,css:{}}
@@ -53,9 +54,16 @@ function acceptHandshake(event){
       applyAppearance(data.appearance)
       return
     }
+    if(data.kind==='plugin-toggle-home-sidebar'){
+      for(const fn of [...homeSidebarToggleListeners]){
+        try{fn()}catch{}
+      }
+      return
+    }
     if(data.kind==='plugin-dispose'){
       try{cleanupView?.()}catch{}
       cleanupView=null
+      homeSidebarToggleListeners.clear()
       for(const [,item] of pending)item.reject(Error('plugin view disposed'))
       pending.clear()
       return
@@ -78,7 +86,16 @@ function acceptHandshake(event){
 
 window.addEventListener('message',acceptHandshake)
 
-async function mountGuest({packageId,version,contributionId,entryPath,loadingCopy,errorCopy}){
+async function mountGuest({
+  packageId,
+  version,
+  contributionId,
+  entryPath,
+  canManageLayout=false,
+  hostHandlesHomeSidebar=false,
+  loadingCopy,
+  errorCopy,
+}){
   const root=document.querySelector('#plugin-root')
   if(!root)return
   if(loadingCopy)renderStatus(root,loadingCopy,false)
@@ -95,6 +112,8 @@ async function mountGuest({packageId,version,contributionId,entryPath,loadingCop
     packageId,
     version,
     contributionId,
+    canManageLayout:Boolean(canManageLayout),
+    hostHandlesHomeSidebar:Boolean(hostHandlesHomeSidebar),
     callSelf:(method,params=null)=>request('callSelf',{method,params}),
     listProviders:capability=>request('listProviders',{capability}),
     callProvider:({packageId:targetPkg,capability,method,params=null})=>
@@ -103,6 +122,22 @@ async function mountGuest({packageId,version,contributionId,entryPath,loadingCop
     notify:text=>request('notice',{text}),
     toggleRail:()=>request('toggleRail',null),
     setStageExpanded:expanded=>request('setStageExpanded',{expanded:Boolean(expanded)}),
+    getHomeDockLayout:()=>request('getHomeDockLayout',null),
+    applyHomeDockLayout:preset=>request('applyHomeDockLayout',preset),
+    reportHomeSidebarState:state=>{
+      try{
+        port?.postMessage({
+          kind:'plugin-home-sidebar',
+          available:Boolean(state?.available),
+          open:Boolean(state?.available&&state?.open),
+        })
+      }catch{}
+    },
+    onToggleHomeSidebar:listener=>{
+      if(typeof listener!=='function')return ()=>{}
+      homeSidebarToggleListeners.add(listener)
+      return ()=>homeSidebarToggleListeners.delete(listener)
+    },
     setBusy:busy=>{
       try{port?.postMessage({kind:'plugin-state',busy:Boolean(busy)})}catch{}
     },

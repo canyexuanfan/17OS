@@ -10,7 +10,7 @@ import {fetchCommunity,isTransientNetworkError} from './community-network.mjs'
 import {parseCatalogUtcTime} from './market-catalog-time.mjs'
 
 export const MARKETPLACE='shiqi.marketplace'
-export const CATALOG_LIMIT=64*1024
+export const CATALOG_LIMIT=256*1024
 export const MARKETPLACE_ARCHIVE_LIMIT=256*1024
 export const OFFICIAL_PLUGIN_ARCHIVE_LIMIT=AUTHOR_RUNTIME_ARCHIVE_BYTES
 export const MARKETPLACE_UI_ENTRY='ui/market-view.mjs'
@@ -127,34 +127,40 @@ export async function openApprovedDownload(url,signal,fetcher=fetchCommunity,all
   throw Error('market redirect limit')
 }
 
-export async function download(url,limit,signal,fetcher=fetchCommunity,allowedHosts=null,maxBudget=MARKETPLACE_ARCHIVE_LIMIT){
+export async function download(url,limit,signal,fetcher=fetchCommunity,allowedHosts=null,maxBudget=MARKETPLACE_ARCHIVE_LIMIT,onProgress=null){
   if(!Number.isSafeInteger(limit)||limit<1||limit>maxBudget)throw Error('invalid byte budget')
   const response=await openApprovedDownload(url,signal,fetcher,allowedHosts)
+  const rawLen=Number(response.headers?.get?.('content-length')||0)
+  const totalBytes=Number.isFinite(rawLen)&&rawLen>0&&rawLen<=limit?rawLen:limit
   const chunks=[]
   let bytes=0
+  onProgress?.({phase:'downloading',downloadedBytes:0,totalBytes,url})
   for await(const chunk of response.body){
     signal.throwIfAborted()
     bytes+=chunk.byteLength
     if(bytes>limit)throw Error('market download exceeded its byte budget')
     chunks.push(Buffer.from(chunk))
+    onProgress?.({phase:'downloading',downloadedBytes:bytes,totalBytes,url})
   }
   return Buffer.concat(chunks,bytes)
 }
 
-export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=fetchCommunity,allowedHosts=null,maxBudget=MARKETPLACE_ARCHIVE_LIMIT){
+export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=fetchCommunity,allowedHosts=null,maxBudget=MARKETPLACE_ARCHIVE_LIMIT,onProgress=null){
   if(!Array.isArray(urls)||!urls.length)throw Error('market source unavailable')
   const totalMs=typeof signalOrTimeoutMs==='number'?signalOrTimeoutMs:24000
   const externalSignal=typeof signalOrTimeoutMs==='object'&&signalOrTimeoutMs?signalOrTimeoutMs:null
   const perAttemptMs=urls.length===1?totalMs:Math.max(8000,Math.floor(totalMs/urls.length))
   const sequence=fetcher===fetchCommunity&&urls.length>1?[...urls,urls[0]]:urls
   let lastError
-  for(const url of sequence){
+  for(let idx=0;idx<sequence.length;idx++){
+    const url=sequence[idx]
     externalSignal?.throwIfAborted?.()
+    if(idx>0)onProgress?.({phase:'retrying',downloadedBytes:0,totalBytes:limit,url})
     const attemptSignal=externalSignal
       ?AbortSignal.any([externalSignal,AbortSignal.timeout(perAttemptMs)])
       :AbortSignal.timeout(perAttemptMs)
     try{
-      return await download(url,limit,attemptSignal,fetcher,allowedHosts,maxBudget)
+      return await download(url,limit,attemptSignal,fetcher,allowedHosts,maxBudget,onProgress)
     }catch(error){
       lastError=error
       if(externalSignal?.aborted)throw error
@@ -194,7 +200,7 @@ export function admitCatalog(bytes,source,now=Date.now()){
     throw Error('invalid catalog signature')
   const catalog=JSON.parse(payload.toString('utf8'))
   if(!sameKeys(catalog,'expiresAt,issuedAt,releases,schema,sequence')||catalog.schema!==2||
-    !Number.isSafeInteger(catalog.sequence)||catalog.sequence<1||!Array.isArray(catalog.releases)||catalog.releases.length>16)
+    !Number.isSafeInteger(catalog.sequence)||catalog.sequence<1||!Array.isArray(catalog.releases)||catalog.releases.length>256)
     throw Error('invalid catalog metadata')
   const issued=parseCatalogUtcTime(catalog.issuedAt), expires=parseCatalogUtcTime(catalog.expiresAt)
   if(issued===undefined||expires===undefined||now<issued||now>=expires)throw Error('catalog expired or not yet valid')
@@ -256,14 +262,15 @@ export function admitMarketplace(release,archive,signature){
   }
 }
 
-export async function acquireMarketplace(release,signal,fetcher=fetch,source=null){
+export async function acquireMarketplace(release,signal,fetcher=fetch,source=null,onProgress=null){
   const name=authorArchiveAssetName(release.packageId,release.version)
   if(!name||release.archiveBytes>MARKETPLACE_ARCHIVE_LIMIT)throw Error('marketplace package exceeds the host budget')
   const hosts=sourceApprovedHosts(source)
   const archiveUrls=resolveReleaseAssetUrls(release,name,source)
   const sigUrls=resolveReleaseAssetUrls(release,name+'.sig.json',source)
-  const archive=await downloadFromMirrors(archiveUrls,release.archiveBytes,signal,fetcher,hosts)
+  const archive=await downloadFromMirrors(archiveUrls,release.archiveBytes,signal,fetcher,hosts,MARKETPLACE_ARCHIVE_LIMIT,onProgress)
   const signature=await downloadFromMirrors(sigUrls,release.signatureBytes,signal,fetcher,hosts)
+  onProgress?.({phase:'verifying',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
   const projection=admitMarketplace(release,archive,signature)
   return {archive,signature,projection}
 }
@@ -297,14 +304,15 @@ export function admitOfficialPluginArchive(release,archive,signature){
   }
 }
 
-export async function acquireOfficialPlugin(release,signal,fetcher=fetch,source=null){
+export async function acquireOfficialPlugin(release,signal,fetcher=fetch,source=null,onProgress=null){
   const name=authorArchiveAssetName(release.packageId,release.version)
   if(!name||release.archiveBytes>OFFICIAL_PLUGIN_ARCHIVE_LIMIT)throw Error('official plugin exceeds the host budget')
   const hosts=sourceApprovedHosts(source)
   const archiveUrls=resolveReleaseAssetUrls(release,name,source)
   const sigUrls=resolveReleaseAssetUrls(release,name+'.sig.json',source)
-  const archive=await downloadFromMirrors(archiveUrls,release.archiveBytes,signal,fetcher,hosts,OFFICIAL_PLUGIN_ARCHIVE_LIMIT)
+  const archive=await downloadFromMirrors(archiveUrls,release.archiveBytes,signal,fetcher,hosts,OFFICIAL_PLUGIN_ARCHIVE_LIMIT,onProgress)
   const signature=await downloadFromMirrors(sigUrls,release.signatureBytes,signal,fetcher,hosts,OFFICIAL_PLUGIN_ARCHIVE_LIMIT)
+  onProgress?.({phase:'verifying',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
   const verified=admitOfficialPluginArchive(release,archive,signature)
   return {archive,signature,verified}
 }

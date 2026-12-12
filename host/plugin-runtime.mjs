@@ -159,6 +159,7 @@ export class PluginRuntime {
     if(!filesMap.has('/'+view.entry))return null
 
     const token=randomUUID()
+    const canManageLayout=resolved.contributions.some(item=>item.kind==='layout-grant')
     const lease={
       token,
       packageId:resolved.packageId,
@@ -172,6 +173,7 @@ export class PluginRuntime {
       styles:view.styles.map(s=>'/'+s),
       filesMap,
       hasWorker:Boolean(resolved.runtime.worker),
+      canManageLayout,
       allowedImports:new Set(resolved.runtime.imports),
     }
     this.#leases.set(token,lease)
@@ -185,6 +187,7 @@ export class PluginRuntime {
       entryPath:lease.entryPath,
       styles:lease.styles,
       hasWorker:lease.hasWorker,
+      canManageLayout:lease.canManageLayout,
       url:`s17-plugin://${token}/index.html`,
     }
   }

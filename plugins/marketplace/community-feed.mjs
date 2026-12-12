@@ -30,16 +30,20 @@ function validHttpsUrl(raw){
   return !!communityUrl(String(raw??'').trim())
 }
 
-export async function downloadHttpsBounded(rawUrl,limit,signal,fetcher=fetchCommunity){
+export async function downloadHttpsBounded(rawUrl,limit,signal,fetcher=fetchCommunity,onProgress=null){
   if(!Number.isSafeInteger(limit)||limit<1||limit>COMMUNITY_ARCHIVE_LIMIT)throw Error('invalid byte budget')
   const response=await openPublicDownload(rawUrl,signal,fetcher)
+  const rawLen=Number(response.headers?.get?.('content-length')||0)
+  const totalBytes=Number.isFinite(rawLen)&&rawLen>0&&rawLen<=limit?rawLen:0
   const chunks=[]
   let bytes=0
+  onProgress?.({phase:'downloading',downloadedBytes:0,totalBytes,url:rawUrl})
   for await(const chunk of response.body){
     signal.throwIfAborted()
     bytes+=chunk.byteLength
     if(bytes>limit)throw Error('plugin download exceeded byte budget')
     chunks.push(Buffer.from(chunk))
+    onProgress?.({phase:'downloading',downloadedBytes:bytes,totalBytes,url:rawUrl})
   }
   return Buffer.concat(chunks,bytes)
 }
@@ -187,13 +191,14 @@ export function projectDeepSeekIndex(index){
   })
 }
 
-export async function acquireCommunityRelease(meta,signal,fetcher){
-  const archive=await downloadHttpsBounded(meta.archiveUrl,COMMUNITY_ARCHIVE_LIMIT,signal,fetcher)
+export async function acquireCommunityRelease(meta,signal,fetcher,onProgress=null){
+  const archive=await downloadHttpsBounded(meta.archiveUrl,COMMUNITY_ARCHIVE_LIMIT,signal,fetcher,onProgress)
   const sigBytes=await downloadHttpsBounded(meta.signatureUrl,COMMUNITY_SIGNATURE_LIMIT,signal,fetcher)
+  onProgress?.({phase:'verifying',downloadedBytes:archive.length,totalBytes:archive.length})
   return verifyArchiveAndBuildRecord({sourceUrl:meta.sourceUrl,archiveUrl:meta.archiveUrl,archive,sigBytes,expectedMeta:meta})
 }
 
-export async function acquireAndVerifyCommunityPlugin(rawSourceUrl,signal,fetcher=fetchCommunity){
+export async function acquireAndVerifyCommunityPlugin(rawSourceUrl,signal,fetcher=fetchCommunity,onProgress=null){
   const classified=classifyCommunityUrl(rawSourceUrl)
   let meta
 
@@ -219,8 +224,9 @@ export async function acquireAndVerifyCommunityPlugin(rawSourceUrl,signal,fetche
       const pkgAsset=release.assets.find(a=>typeof a?.name==='string'&&a.name.endsWith('.s17plugin'))
       const sigAsset=pkgAsset&&release.assets.find(a=>a?.name===pkgAsset.name+'.sig.json')
       if(!pkgAsset||!sigAsset)throw Error('GitHub Release 缺少 .s17plugin 或 .sig.json 资产')
-      const archive=await downloadHttpsBounded(pkgAsset.browser_download_url,COMMUNITY_ARCHIVE_LIMIT,signal,fetcher)
+      const archive=await downloadHttpsBounded(pkgAsset.browser_download_url,COMMUNITY_ARCHIVE_LIMIT,signal,fetcher,onProgress)
       const sigBytes=await downloadHttpsBounded(sigAsset.browser_download_url,COMMUNITY_SIGNATURE_LIMIT,signal,fetcher)
+      onProgress?.({phase:'verifying',downloadedBytes:archive.length,totalBytes:archive.length})
       return verifyArchiveAndBuildRecord({
         sourceUrl:classified.normalizedUrl,
         archiveUrl:pkgAsset.browser_download_url,
@@ -236,7 +242,7 @@ export async function acquireAndVerifyCommunityPlugin(rawSourceUrl,signal,fetche
     }
   }
 
-  return acquireCommunityRelease(meta,signal,fetcher)
+  return acquireCommunityRelease(meta,signal,fetcher,onProgress)
 }
 
 function readSignedOverviewEntry(entries){

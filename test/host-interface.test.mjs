@@ -66,6 +66,10 @@ test('host discovery advertises only the implemented delivery and cannot authori
     {family:'view',point:'artifact',scope:'session',delivery:AUTHOR_RUNTIME_DELIVERY},
     {family:'view',point:'open-file',scope:'workspace',delivery:AUTHOR_RUNTIME_DELIVERY},
   ]
+  const runtimeDecls=[
+    {family:'declaration',point:'layout',scope:'user',delivery:AUTHOR_RUNTIME_DELIVERY},
+    {family:'declaration',point:'workspace-preset',scope:'user',delivery:AUTHOR_RUNTIME_DELIVERY},
+  ]
   const runtimeCaps=[
     ...Object.entries(CONTRIBUTION_RULES.provider)
       .filter(([point])=>point!=='market')
@@ -80,9 +84,10 @@ test('host discovery advertises only the implemented delivery and cannot authori
       ...['panel','rail','global-tab','settings'].map(point=>({family:'view',point,scope:'user',delivery:'author-text-view'})),
       {family:'view',point:'composer',scope:'session',delivery:'author-text-view'},
       ...['command','search','notification'].map(point=>({family:'action',point,scope:'user',delivery:AUTHOR_FRONTEND})),
-      ...['form','skin'].map(point=>({family:'declaration',point,scope:'user',delivery:AUTHOR_FRONTEND})),
+      ...['form','skin','layout','workspace-preset'].map(point=>({family:'declaration',point,scope:'user',delivery:AUTHOR_FRONTEND})),
       {family:'service',point:'service',scope:'user',delivery:'author-search-service'},
       ...runtimeViews,
+      ...runtimeDecls,
       ...runtimeCaps]})
   const address={family:'view',point:'panel'}
   const marketplace=(value,scope)=>supportsContribution(value,scope,'marketplace-declaration')

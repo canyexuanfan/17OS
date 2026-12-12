@@ -579,6 +579,43 @@
   margin: 0;
 }
 
+.shell-download-progress {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.shell-download-progress[hidden] {
+  display: none !important;
+}
+
+.shell-dl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: calc(12 * 1rem / 14);
+}
+
+.shell-dl-phase {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.shell-dl-stats {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  color: var(--accent);
+  font-weight: 620;
+}
+
+.shell-dl-bar {
+  margin: 7px 0 2px;
+  height: 7px;
+}
+
 :root[data-shell-density="compact"] :is(.shell-setting-row, .setting-nav button) {
   min-height: 44px;
   padding-block: 6px;

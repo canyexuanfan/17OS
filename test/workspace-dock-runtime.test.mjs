@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {recoverWorkspaceDock,openWorkspacePanel,moveWorkspacePanel,workspaceDockPresentation,selectWorkspaceTab,
-  closeWorkspacePanel,reorderWorkspaceTab,selectWorkspacePanel} from '../host/renderer/workspace-dock-model.mjs'
+  closeWorkspacePanel,reorderWorkspaceTab,selectWorkspacePanel,computeHomeWorkbenchGeometry,
+  openWorkspacePanelInHomeArea,splitWorkspaceHomeColumn,updateHomeMainSplitRatio} from '../host/renderer/workspace-dock-model.mjs'
 const one={panelId:'professional.example.one',packageId:'example.one'}
 const two={panelId:'professional.example.two',packageId:'example.two'}
-const name=panel=>[one,two].find(item=>item.panelId===panel.panelId&&item.packageId===panel.packageId)?.panelId
+const three={panelId:'professional.example.three',packageId:'example.three'}
+const name=panel=>[one,two,three].find(item=>item.panelId===panel.panelId&&item.packageId===panel.packageId)?.panelId
 
 test('cold recovery removes old unsigned layout references and preserves signer-bound instances',()=>{
   const legacy={packageId:'author.'+'a'.repeat(64),panelId:'view.'+'b'.repeat(64)}
@@ -46,4 +48,43 @@ test('global and local tabs project only their chosen views; revocation never gr
   assert.deepEqual(workspaceDockPresentation(layout,name).cells.map(c=>c.active.instance),['conversation','one'])
   layout=closeWorkspacePanel(layout,'one')
   assert.deepEqual(workspaceDockPresentation(layout,name).cells.map(c=>c.active.instance),['conversation','two'])
+})
+
+test('v0.1.26 Home multi-pane geometry coexists with conversation, supports empty-pane launcher, equal columns, resize ratios, and full-home maximize',()=>{
+  let layout=recoverWorkspaceDock(null)
+
+  // 1. Empty-pane launcher on Home right slot shrinks conversation side-by-side without losing Home
+  const emptyRightGeom=computeHomeWorkbenchGeometry(layout,name,{emptyRight:true,rightRatio:0.35})
+  assert.equal(emptyRightGeom.onHomeTab,true)
+  assert.equal(emptyRightGeom.rightOpen,true)
+  assert.deepEqual(emptyRightGeom.conversationRect,{x:0,y:0,width:65,height:100})
+  assert.equal(emptyRightGeom.panes.length,1)
+  assert.equal(emptyRightGeom.panes[0].kind,'empty')
+  assert.equal(emptyRightGeom.panes[0].area,'right')
+  assert.equal(emptyRightGeom.splitters.length,1)
+
+  // 2. Opening a panel into Home right pane + another into Home bottom pane + equal main split column
+  layout=openWorkspacePanelInHomeArea(layout,one,'git-pane','right')
+  layout=openWorkspacePanelInHomeArea(layout,two,'term-pane','bottom')
+  layout=splitWorkspaceHomeColumn(layout,three,'ide-pane')
+  layout=updateHomeMainSplitRatio(layout,'',0.45)
+
+  const multiGeom=computeHomeWorkbenchGeometry(layout,name,{rightRatio:0.3,bottomRatio:0.25})
+  assert.equal(multiGeom.rightOpen,true)
+  assert.equal(multiGeom.bottomOpen,true)
+  assert.ok(multiGeom.conversationRect&&multiGeom.conversationRect.width>0&&multiGeom.conversationRect.height===75)
+  assert.equal(multiGeom.panes.length,3) // main split column + right pane + bottom pane
+  assert.equal(multiGeom.splitters.length,3) // main vertical + right vertical + bottom horizontal
+
+  // 3. Maximizing the right pane fills 100% of Home and temporarily hides conversationRect & splitters
+  const rightCell=multiGeom.panes.find(p=>p.area==='right')
+  const maxGeom=computeHomeWorkbenchGeometry(layout,name,{maximizedGroupId:rightCell.id})
+  assert.equal(maxGeom.maximizedGroupId,rightCell.id)
+  assert.equal(maxGeom.conversationRect,null)
+  assert.equal(maxGeom.panes.length,1)
+  assert.deepEqual(
+    {x:maxGeom.panes[0].x,y:maxGeom.panes[0].y,w:maxGeom.panes[0].width,h:maxGeom.panes[0].height},
+    {x:0,y:0,w:100,h:100},
+  )
+  assert.equal(maxGeom.splitters.length,0)
 })

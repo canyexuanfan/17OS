@@ -1,6 +1,53 @@
 import {compareVersions} from '../../plugins/sdk/semver.mjs'
+import {formatByteSize,shellText} from './ui-text.mjs'
 
 const marketPackage='shiqi.marketplace'
+
+export function createDownloadProgressWidget(el){
+  const box=el('div',undefined,'shell-download-progress')
+  box.hidden=true
+  box.setAttribute('role','region')
+  box.setAttribute('aria-label',shellText('dl.aria'))
+  const head=el('div',undefined,'shell-dl-head')
+  const phaseEl=el('span',undefined,'shell-dl-phase')
+  const statsEl=el('span',undefined,'shell-dl-stats')
+  head.append(phaseEl,statsEl)
+  const bar=el('progress',undefined,'storage-progress shell-dl-bar')
+  bar.max=100
+  bar.value=0
+  box.append(head,bar)
+
+  return {
+    node:box,
+    update(payload,label=''){
+      if(!payload)return
+      box.hidden=false
+      const phase=payload.phase||'downloading'
+      const phaseKey='dl.phase.'+phase
+      const phaseText=shellText(phaseKey,{label})
+      const total=Number(payload.totalBytes)||0
+      const done=Math.max(0,Number(payload.downloadedBytes)||0)
+      const pct=total>0?Math.min(100,Math.max(0,Number.isFinite(payload.percent)?payload.percent:Math.round((done/total)*100))):null
+      let statsText=total>0
+        ?shellText('dl.metaKnown',{done:formatByteSize(done),total:formatByteSize(total),percent:pct??0})
+        :shellText('dl.metaUnknown',{done:formatByteSize(done)})
+      if(phase==='downloading'&&Number(payload.speedBps)>0){
+        statsText+=shellText('dl.speed',{speed:formatByteSize(payload.speedBps)})
+      }
+      phaseEl.textContent=phaseText
+      statsEl.textContent=statsText
+      bar.value=pct!==null?pct:(phase==='verifying'||phase==='completed'?100:28)
+      box.title=phaseText+(statsText?' · '+statsText:'')
+    },
+    reset(){
+      box.hidden=true
+      bar.value=0
+      phaseEl.textContent=''
+      statsEl.textContent=''
+      box.removeAttribute('title')
+    },
+  }
+}
 
 export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,message,record,snapshot,openMarket}){
   let pending=false
@@ -10,26 +57,35 @@ export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,messa
   let hasInterface=Boolean(snapshot?.marketUiAvailable)
 
   const status=message('')
+  const progressWidget=createDownloadProgressWidget(el)
   const actionWrap=el('div',undefined,'about-version-actions')
-  const openBtn=button('打开插件市场',()=>openMarket?.(),'打开已安装的独立插件市场')
-  const enableBtn=button('启用插件市场',enableInstalledMarket,'启用本机已安装的插件市场')
-  const check=button('检查市场更新',checkForUpdate,'从官方签名源安装或更新插件市场')
+  const openBtn=button(shellText('marketUpdate.openBtn'),()=>openMarket?.(),shellText('marketUpdate.openTip'))
+  const enableBtn=button(shellText('marketUpdate.enableBtn'),enableInstalledMarket,shellText('marketUpdate.enableTip'))
+  const check=button(shellText('marketUpdate.checkBtn'),checkForUpdate,shellText('marketUpdate.checkTip'))
   actionWrap.append(openBtn,enableBtn,check)
   line.append(actionWrap)
-  row.append(status)
+  row.append(progressWidget.node,status)
+
+  const unsubProgress=bridge.onDownloadProgress?.(ev=>{
+    if(!pending||!row.isConnected)return
+    if(ev?.scope==='market-bootstrap'||ev?.packageId===marketPackage){
+      progressWidget.update(ev,`v${ev.version||''}`.trim())
+    }
+  })??null
 
   function syncStateDisplay(){
-    versionCell.textContent=!installedVer?'未安装':!hasInterface?`${installedVer}（旧版，需更新）`:
-      isEnabled?installedVer:`${installedVer}（已停用）`
+    versionCell.textContent=!installedVer?shellText('about.uninstalled'):!hasInterface?`${installedVer}${shellText('marketUpdate.legacySuffix')}`:
+      isEnabled?installedVer:`${installedVer}${shellText('marketUpdate.disabledSuffix')}`
     openBtn.hidden=!installedVer||!hasInterface||!isEnabled
     enableBtn.hidden=!installedVer||!hasInterface||isEnabled
-    check.textContent=installedVer?'检查市场更新':'安装插件市场'
-    check.title=installedVer?'检查插件市场的官方签名新版本':'从官方签名源下载并安装独立插件市场'
+    check.textContent=installedVer?shellText('marketUpdate.checkBtn'):shellText('marketUpdate.installBtn')
+    check.title=installedVer?shellText('marketUpdate.checkTip'):shellText('marketUpdate.installTip')
   }
   syncStateDisplay()
 
   function finish(text){
     pending=false
+    progressWidget.reset()
     status.textContent=text
     confirmPanel?.remove()
     confirmPanel=undefined
@@ -42,7 +98,7 @@ export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,messa
     pending=true
     check.disabled=true
     enableBtn.disabled=true
-    status.textContent='正在启用插件市场…'
+    status.textContent=shellText('marketUpdate.enabling')
     try{
       const plan=await bridge.prepare('enable',null)
       const result=await bridge.apply(plan.id)
@@ -50,43 +106,48 @@ export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,messa
       isEnabled=Boolean(result.enabled)
       hasInterface=Boolean(result.marketUiAvailable)
       syncStateDisplay()
-      finish('插件市场已启用。')
+      finish(shellText('marketUpdate.enabledDone'))
       record('插件市场已启用 · '+(installedVer??''))
     }catch{
-      finish('启用插件市场失败，请稍后重试。')
+      finish(shellText('marketUpdate.enableFailed'))
     }
   }
 
   function confirm(plan){
-    const action=plan.migration?'迁移':plan.before?'更新':'安装'
+    const action=plan.migration
+      ?shellText('marketUpdate.actionMigrate')
+      :plan.before
+      ?shellText('marketUpdate.actionUpdate')
+      :shellText('marketUpdate.actionInstall')
     confirmPanel?.remove()
     confirmPanel=el('div',undefined,'confirm')
-    const agree=button('确认'+action,async()=>{
+    const agree=button(shellText('marketUpdate.confirmBtn',{action}),async()=>{
       agree.disabled=true
       cancel.disabled=true
-      status.textContent='正在'+action+'插件市场…'
+      status.textContent=shellText('marketUpdate.applying',{action})
+      progressWidget.update({phase:'starting',downloadedBytes:0,totalBytes:0,percent:0},`v${plan.after||''}`)
       try{
         const result=await bridge.apply(plan.id)
         installedVer=result.installed?.version??plan.after
         isEnabled=Boolean(result.enabled)
         hasInterface=Boolean(result.marketUiAvailable)
         syncStateDisplay()
-        finish('插件市场已'+action+'至 '+installedVer+'。')
+        finish(shellText('marketUpdate.applyDone',{action,version:installedVer}))
         if(row.isConnected)(isEnabled?openBtn:check).focus()
         record('插件市场'+action+'完成 · '+installedVer)
       }catch{
-        finish('未能确认市场'+action+'结果，请重新检查。')
+        finish(shellText('marketUpdate.applyFailed',{action}))
         if(row.isConnected)check.focus()
       }
-    },'核验官方签名并'+action+'插件市场')
-    const cancel=button('取消',()=>{
+    },shellText('marketUpdate.confirmTip',{action}))
+    const cancel=button(shellText('marketUpdate.cancelBtn'),()=>{
       void bridge.cancel().catch(()=>{})
       finish('')
       check.focus()
-    },'取消本次'+action)
+    },shellText('marketUpdate.cancelTip',{action}))
     confirmPanel.append(
       el('h2',action+'插件市场'),
-      el('p',(plan.before?'v'+plan.before:'未安装')+' → v'+plan.after),
+      el('p',(plan.before?'v'+plan.before:shellText('about.uninstalled'))+' → v'+plan.after),
       agree,
       cancel,
     )
@@ -99,7 +160,7 @@ export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,messa
     pending=true
     check.disabled=true
     enableBtn.disabled=true
-    status.textContent=installedVer?'正在检查插件市场更新…':'正在获取官方插件市场发行包…'
+    status.textContent=installedVer?shellText('marketUpdate.checking'):shellText('marketUpdate.fetching')
     try{
       const {releases,status:installed}=await bridge.catalog()
       if(!row.isConnected)return
@@ -109,19 +170,22 @@ export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,messa
       syncStateDisplay()
       const latest=releases.filter(release=>release.packageId===marketPackage&&release.supported)
         .sort((a,b)=>compareVersions(b.version,a.version))[0]
-      if(!latest){finish('暂无可安装的插件市场版本。');return}
+      if(!latest){finish(shellText('marketUpdate.noneAvailable'));return}
       if(installedVer&&hasInterface&&compareVersions(latest.version,installedVer)<=0){
-        finish(isEnabled?'插件市场已是最新版本。':'插件市场已是最新版本（当前已停用，可点击上方按钮启用）。')
+        finish(isEnabled?shellText('marketUpdate.alreadyLatest'):shellText('marketUpdate.alreadyLatestDisabled'))
         return
       }
       const plan=await bridge.prepare('install',latest.id)
       if(row.isConnected)confirm(plan)
     }catch{
-      finish('获取官方插件市场目录失败，请检查网络后重试。')
+      finish(shellText('marketUpdate.catalogFailed'))
     }
   }
 
-  const cleanup=()=>{if(pending)void bridge.cancel().catch(()=>{})}
+  const cleanup=()=>{
+    unsubProgress?.()
+    if(pending)void bridge.cancel().catch(()=>{})
+  }
   cleanup.isBusy=()=>Boolean(pending)
   return cleanup
 }

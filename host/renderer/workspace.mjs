@@ -12,7 +12,7 @@ import {
   syncVerifiedAppearance,
   verifiedSkinsSnapshot,
 } from './shell-settings.mjs'
-import {mountMarketUpdate} from './about-market-update.mjs'
+import {createDownloadProgressWidget,mountMarketUpdate} from './about-market-update.mjs'
 import {formatShellIpcError,shellText} from './ui-text.mjs'
 
 const bridge=window.shiqiOS
@@ -163,16 +163,90 @@ const platform=platformNavigation({
   button,
 })
 const ambientZero=document.querySelector('#ambient-zero')
+const centerBox=document.querySelector('.center')
 const landingComposer=document.querySelector('#landing-composer')
+const homeSlotToggles=document.querySelector('#home-slot-toggles')
+const btnToggleLeft=document.querySelector('#toggle-home-left')
+const btnToggleBottom=document.querySelector('#toggle-home-bottom')
+const btnToggleRight=document.querySelector('#toggle-home-right')
 let composerIdentity
 let composerRuntimeController=null
 let composerOpening=0
+let homeLeftSidebarState={available:false,open:false}
+let homeDockState={
+  visible:true,
+  onHomeTab:true,
+  rightOpen:false,
+  bottomOpen:false,
+  hasMaximizedPane:false,
+  hasDockPanes:false,
+  conversationRect:{x:0,y:0,width:100,height:100},
+}
+
+function syncHomeSpatialChrome(){
+  const onHome=!surface&&Boolean(homeDockState.onHomeTab)
+  if(homeSlotToggles)homeSlotToggles.hidden=!onHome
+  if(btnToggleLeft){
+    const showLeft=onHome&&!homeDockState.hasMaximizedPane&&Boolean(homeLeftSidebarState.available)
+    btnToggleLeft.hidden=!showLeft
+    const leftOpen=Boolean(showLeft&&homeLeftSidebarState.open)
+    btnToggleLeft.setAttribute('aria-pressed',String(leftOpen))
+    const leftTip=shellText(leftOpen?'slot.leftCollapseTip':'slot.leftExpandTip')
+    btnToggleLeft.title=leftTip
+    btnToggleLeft.setAttribute('aria-label',leftTip)
+  }
+  if(btnToggleBottom){
+    const bottomOpen=Boolean(onHome&&homeDockState.bottomOpen)
+    btnToggleBottom.setAttribute('aria-pressed',String(bottomOpen))
+    const bottomTip=shellText(bottomOpen?'slot.bottomCollapseTip':'slot.bottomExpandTip')
+    btnToggleBottom.title=bottomTip
+    btnToggleBottom.setAttribute('aria-label',bottomTip)
+  }
+  if(btnToggleRight){
+    const rightOpen=Boolean(onHome&&homeDockState.rightOpen)
+    btnToggleRight.setAttribute('aria-pressed',String(rightOpen))
+    const rightTip=shellText(rightOpen?'slot.rightCollapseTip':'slot.rightExpandTip')
+    btnToggleRight.title=rightTip
+    btnToggleRight.setAttribute('aria-label',rightTip)
+  }
+  if(!ambientZero)return
+  if(surface){
+    centerBox?.classList.remove('has-home-dock-panes')
+    ambientZero.hidden=false
+    ambientZero.style.removeProperty('left')
+    ambientZero.style.removeProperty('top')
+    ambientZero.style.removeProperty('width')
+    ambientZero.style.removeProperty('height')
+    return
+  }
+  if(!homeDockState.onHomeTab||!homeDockState.conversationRect){
+    centerBox?.classList.remove('has-home-dock-panes')
+    ambientZero.hidden=true
+    return
+  }
+  ambientZero.hidden=false
+  if(homeDockState.hasDockPanes){
+    centerBox?.classList.add('has-home-dock-panes')
+    const r=homeDockState.conversationRect
+    ambientZero.style.left=r.x+'%'
+    ambientZero.style.top=r.y+'%'
+    ambientZero.style.width=r.width+'%'
+    ambientZero.style.height=r.height+'%'
+  }else{
+    centerBox?.classList.remove('has-home-dock-panes')
+    ambientZero.style.removeProperty('left')
+    ambientZero.style.removeProperty('top')
+    ambientZero.style.removeProperty('width')
+    ambientZero.style.removeProperty('height')
+  }
+}
 
 const dock=createWorkspaceDock({
   bridge,
   area,
   moveHome:()=>{if(surface)move()},
   openMarket:()=>move('market'),
+  openAboutSettings:()=>{move('settings');showSettings('about')},
   toggleMarket:()=>move(surface==='market'?undefined:'market'),
   isMarketActive:()=>surface==='market',
   onMarketChanged:active=>{
@@ -185,6 +259,10 @@ const dock=createWorkspaceDock({
   },
   onActionsChanged:actions=>platform.setPluginActions(actions),
   onComposerChanged:mountLandingComposer,
+  onHomeGeometryChange:state=>{
+    homeDockState=state
+    syncHomeSpatialChrome()
+  },
   runAction:runPluginAction,
   getAppearance:()=>appearanceApi,
   recordNotice:platform.record,
@@ -192,6 +270,17 @@ const dock=createWorkspaceDock({
   el,
   button,
 })
+
+btnToggleLeft?.addEventListener('click',()=>{
+  composerRuntimeController?.toggleHomeSidebar?.()
+})
+btnToggleBottom?.addEventListener('click',()=>{
+  dock.toggleHomeArea('bottom')
+})
+btnToggleRight?.addEventListener('click',()=>{
+  dock.toggleHomeArea('right')
+})
+syncHomeSpatialChrome()
 
 const appearanceApi=Object.freeze({
   activeSkinPackageId,
@@ -288,7 +377,9 @@ function disposeComposerRuntime(){
   composerOpening++
   composerRuntimeController?.dispose()
   composerRuntimeController=null
+  homeLeftSidebarState={available:false,open:false}
   ambientZero?.classList.remove('is-runtime-expanded')
+  syncHomeSpatialChrome()
 }
 
 function mountLandingComposer(view){
@@ -325,6 +416,17 @@ function mountLandingComposer(view){
         onToggleRail:()=>document.querySelector('#rail-toggle')?.click(),
         onStageExpanded:expanded=>{
           ambientZero?.classList.toggle('is-runtime-expanded',Boolean(expanded))
+        },
+        onHomeSidebarState:state=>{
+          homeLeftSidebarState={
+            available:Boolean(state?.available),
+            open:Boolean(state?.available&&state?.open),
+          }
+          syncHomeSpatialChrome()
+        },
+        layoutBridge:{
+          get:()=>dock.getPresetSnapshot(),
+          apply:preset=>dock.applyPresetSnapshot(preset),
         },
         frameClass:'is-composer-frame',
       })
@@ -499,6 +601,7 @@ function move(view,routeArg=false){
     area.scrollTop=0
     dock.setVisible(true)
   }
+  syncHomeSpatialChrome()
   syncRailRunningIndicators()
 }
 
@@ -572,6 +675,10 @@ function showSettings(page,opts={}){
             appearance:appearanceApi,
             record:platform.record,
             onStateChange:()=>syncRailRunningIndicators(),
+            layoutBridge:{
+              get:()=>dock.getPresetSnapshot(),
+              apply:preset=>dock.applyPresetSnapshot(preset),
+            },
             frameClass:'is-settings-frame',
           })
           closeSettingsPlugin=runtimeCtrl
@@ -632,12 +739,14 @@ function mountAboutSettings(content){
 
     const host=aboutVersionRow(shellText('about.hostRow'),snapshot.version)
     const market=aboutVersionRow(shellText('about.marketRow'),snapshot.marketVersion??shellText('about.uninstalled'))
+    const hostProgress=createDownloadProgressWidget(el)
     const updateMessage=message('')
     let actionGroup
     const check=button(shellText('about.checkBtn'),async()=>{
       check.disabled=true
       actionGroup?.remove()
       actionGroup=undefined
+      hostProgress.reset()
       updateMessage.textContent=shellText('about.checking')
       try{
         const result=await bridge.checkHostUpdate()
@@ -654,9 +763,16 @@ function mountAboutSettings(content){
               installBtn.disabled=true
               check.disabled=true
               updateMessage.textContent=shellText('about.downloading',{version:result.version})
+              hostProgress.update({phase:'starting',downloadedBytes:0,totalBytes:0,percent:0},`v${result.version}`)
+              const unsubHostProg=bridge.onDownloadProgress?.(ev=>{
+                if(ev?.scope==='host-update'&&content.isConnected){
+                  hostProgress.update(ev,`v${ev.version||result.version}`)
+                }
+              })??null
               try{
                 const res=await bridge.installHostUpdate()
                 if(!content.isConnected)return
+                hostProgress.reset()
                 if(res?.status==='launching'){
                   updateMessage.textContent=shellText('about.launching',{version:result.version})
                 }else if(res?.status==='mounted'){
@@ -666,11 +782,13 @@ function mountAboutSettings(content){
                 }
               }catch(err){
                 if(content.isConnected){
+                  hostProgress.reset()
                   updateMessage.textContent=formatShellIpcError(err,'about.downloadFailed')
                   installBtn.disabled=false
                   check.disabled=false
                 }
               }finally{
+                unsubHostProg?.()
                 hostUpdateBusy=false
                 syncRailRunningIndicators()
               }
@@ -691,7 +809,7 @@ function mountAboutSettings(content){
       finally{if(!hostUpdateBusy)check.disabled=false}
     },shellText('about.checkTip'))
     host.line.append(check)
-    host.row.append(updateMessage)
+    host.row.append(hostProgress.node,updateMessage)
     closeSettingsMarket=mountMarketUpdate(market,{
       bridge,
       el,

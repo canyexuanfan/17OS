@@ -180,11 +180,18 @@ const skinCatalogCache=fileBlobCache(join(local,'official-skin-catalog-cache.jso
 const officialPluginSources=lazyOfficialPluginSources((file,limit)=>
   readBounded(new URL('../plugins/marketplace/'+file,import.meta.url),limit))
 
+function emitDownloadProgress(payload){
+  if(!closing&&window&&!window.isDestroyed()){
+    try{window.webContents.send('os:download:progress',payload)}catch{}
+  }
+}
+
 function openMarketplace(){
   return marketOpening??=Promise.all([import('./marketplace.mjs'),officialPluginSources()])
     .then(([{Marketplace},{source,skinSource}])=>{
       market=new Marketplace({store,source,skinSource,communityCatalog:readCommunityCatalog,
         communitySkinCatalog:readCommunitySkinCatalog,catalogCache,skinCatalogCache,
+        onDownloadProgress:emitDownloadProgress,
         archives:new CommunityArchives(join(local,'community-archives')),
         marketArchives:new CommunityArchives(join(local,'market-archives'))})
       return market
@@ -401,6 +408,27 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     const partFile=finalInstaller+'.'+process.pid+'.part'
     await unlink(partFile).catch(()=>{})
     const deadline=Date.now()+240000
+    const startedAt=Date.now()
+    let lastProgressAt=0
+    const reportHostProgress=(phase,doneBytes,force=false)=>{
+      const nowMs=Date.now()
+      if(!force&&phase==='downloading'&&nowMs-lastProgressAt<90)return
+      lastProgressAt=nowMs
+      const elapsedMs=Math.max(1,nowMs-startedAt)
+      const speedBps=elapsedMs>=80&&doneBytes>0?Math.round((doneBytes*1000)/elapsedMs):0
+      const percent=release.bytes>0?Math.min(100,Math.round((doneBytes/release.bytes)*100)):null
+      emitDownloadProgress({
+        scope:'host-update',
+        packageId:'17os.host',
+        version:release.version,
+        phase,
+        downloadedBytes:doneBytes,
+        totalBytes:release.bytes,
+        percent,
+        speedBps,
+      })
+    }
+    reportHostProgress('starting',0,true)
     let bytes=0,completed=false,lastNetErr
     const handle=await open(partFile,'w+',0o600)
     try{
@@ -410,11 +438,13 @@ route('os:host:install-update',noArgs,async(_,live)=>{
         if(remainingMs<=5000)throw Error('下载更新安装包超时，请检查网络连接后重试')
         const attemptSignal=AbortSignal.timeout(Math.min(remainingMs,120000))
         const rangeHeaders=bytes>0?{range:`bytes=${bytes}-`}:undefined
+        if(attempt>0)reportHostProgress(bytes>0?'resuming':'retrying',bytes,true)
         try{
           const response=await openHostReleaseInstaller(policy.source,release.url,attemptSignal,stacks[attempt],rangeHeaders)
           const contentRange=response.headers?.get?.('content-range')||''
           if(bytes>0&&response.status===206&&contentRange.startsWith(`bytes ${bytes}-`)){
             // Seamless HTTP Range resume from exact byte offset
+            reportHostProgress('resuming',bytes,true)
           }else if(response.status===200){
             if(bytes>0){
               await handle.truncate(0)
@@ -431,6 +461,7 @@ route('os:host:install-update',noArgs,async(_,live)=>{
             if(bytes+buf.length>release.bytes)throw Error('安装包体积超出签名声明上限')
             await handle.write(buf,0,buf.length,bytes)
             bytes+=buf.length
+            reportHostProgress('downloading',bytes,bytes===release.bytes)
           }
           if(bytes===release.bytes){
             completed=true
@@ -457,6 +488,7 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     }finally{
       await handle.close()
     }
+    reportHostProgress('verifying',release.bytes,true)
     const verifiedDisk=await sha256File(partFile,release.bytes)
     if(verifiedDisk.bytes!==release.bytes||verifiedDisk.sha256!==release.sha256){
       await unlink(partFile).catch(()=>{})
@@ -465,6 +497,7 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     verifyHostRelease(manifest,policy.source,version,Date.now(),hostTarget)
     await unlink(finalInstaller).catch(()=>{})
     await rename(partFile,finalInstaller)
+    reportHostProgress('completed',release.bytes,true)
     if(!live())return {status:'staged',version:release.version}
     if(process.platform==='win32'){
       const child=spawn(finalInstaller,[],{detached:true,stdio:'ignore',windowsHide:false})

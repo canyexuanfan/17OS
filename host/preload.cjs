@@ -35,6 +35,11 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
     ipcRenderer.on('os:plugin:view-changed',listener)
     return ()=>ipcRenderer.removeListener('os:plugin:view-changed',listener)
   },
+  onDownloadProgress:notify=>{
+    const listener=(_event,payload)=>notify(payload)
+    ipcRenderer.on('os:download:progress',listener)
+    return ()=>ipcRenderer.removeListener('os:download:progress',listener)
+  },
   marketStatus:()=>ipcRenderer.invoke('os:market:status'),
   catalog:()=>ipcRenderer.invoke('os:market:catalog'),
   prepare:(action,id)=>ipcRenderer.invoke('os:market:prepare',action,id),

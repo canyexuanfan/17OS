@@ -32,13 +32,14 @@ export function admitSkinRelease(release, archive, signature) {
   return decodeSkinAsset(asset.data, release.version, { expectedId: id, requireCanonical: true })
 }
 
-export async function acquireSkinRelease(release, signal, fetcher, source=null) {
+export async function acquireSkinRelease(release, signal, fetcher, source=null, onProgress=null) {
   const name = authorArchiveAssetName(release.packageId, release.version)
   if (!isAuthorSkin(release.packageId) || !name || release.archiveBytes > SKIN_ARCHIVE_LIMIT)
     throw Error('unsupported skin release')
   const hosts = sourceApprovedHosts(source)
-  const archive = await downloadFromMirrors(resolveReleaseAssetUrls(release, name, source), release.archiveBytes, signal, fetcher, hosts)
+  const archive = await downloadFromMirrors(resolveReleaseAssetUrls(release, name, source), release.archiveBytes, signal, fetcher, hosts, undefined, onProgress)
   const signature = await downloadFromMirrors(resolveReleaseAssetUrls(release, name + '.sig.json', source), release.signatureBytes, signal, fetcher, hosts)
+  onProgress?.({ phase: 'verifying', downloadedBytes: release.archiveBytes, totalBytes: release.archiveBytes })
   admitSkinRelease(release, archive, signature)
   return { archive, signature }
 }

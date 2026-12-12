@@ -210,6 +210,36 @@ const OFFICIAL_SKIN_PRESETS=Object.freeze({
   },
 })
 
+const OFFICIAL_PLUGIN_PRESETS=Object.freeze({
+  'shiqi.conversation':{
+    title:'对话插件',
+    summary:'融入统一首页的 1v1 极简与多核对话入口，内置可替换 Agent 核心插槽与 cc-switch 式独立模型选择插槽。',
+    overview:[
+      '## 功能简介',
+      '对话插件直接融入十七°OS 统一首页主舞台，单独安装即可获得 GrokBot 式极简 1v1 对话框与本地草稿自动持久化；与对话管理插件、任意 Agent 核心插件及多模型池插件完全解耦协同。',
+      '## 主要特性',
+      '- **统一首页原生融合**：保留首页居中品牌与双语标语，零重复页面拆分，跟随全部 31 项主题皮肤变量实时换色。',
+      '- **Agent 核心与模型选择解耦**：原生提供 Agent 核心选择胶囊与模型选择胶囊，优先读取本机已连接 Agent 核心（如 Claude Code、Codex）自带模型，无需绑定独立模型管理插件。',
+      '- **独立进程与隔离存储**：后端运行于受控 `stdio` 独立工作进程，草稿与消息原子落盘于插件专属数据目录，停用后立即退回纯空壳首页。',
+    ].join('\n'),
+    category:'核心工作台',
+    iconPath:'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z',
+  },
+  'shiqi.sessions':{
+    title:'对话管理插件',
+    summary:'与对话插件完全物理隔离的项目工作区与多会话目录管理插件，支持置顶、重命名、分支会话、归档恢复与 Markdown 导出。',
+    overview:[
+      '## 功能简介',
+      '对话管理插件提供多项目工作区与历史会话全生命周期管理。与对话插件同时启用时，自动通过跨插件能力总线激活左侧可收展（`Ctrl+B`）项目会话树；同时自带独立「对话管理」中心面板。',
+      '## 主要特性',
+      '- **完全物理与进程解耦**：零跨插件内部代码引用、独立 `stdio` 工作进程与独立原子 JSON 存储，单独安装亦可直接打开「对话管理」面板管理与导出历史记录。',
+      '- **万级会话游标检索**：后端完成分页过滤、全文检索、置顶分组、待处理聚合、会话分叉与归档恢复，交互延迟 P95 < 100ms。',
+    ].join('\n'),
+    category:'会话与工作区',
+    iconPath:'M3 6h18M3 12h12M3 18h15M19 11l2 2-2 2',
+  },
+})
+
 function ensureMarketStylesheet(styleUrl){
   const href=styleUrl||'market.css'
   let sheet=document.head.querySelector('link[data-market-style="1"]')
@@ -518,16 +548,37 @@ export function createMarketController({
     const groups=new Map()
     for(const rawRel of releases){
       if(Boolean(isOfficialSkinId(rawRel.packageId))!==forSkins)continue
-      const preset=forSkins?OFFICIAL_SKIN_PRESETS[rawRel.packageId]:null
+      const preset=forSkins?OFFICIAL_SKIN_PRESETS[rawRel.packageId]:OFFICIAL_PLUGIN_PRESETS[rawRel.packageId]
       const rel=preset?{
         ...rawRel,
         title:preset.title,
         summary:preset.summary,
         overview:preset.overview,
-        category:'主题外观',
+        category:forSkins?'主题外观':(preset.category||rawRel.category||'官方插件'),
       }:rawRel
       if(!groups.has(rel.packageId))groups.set(rel.packageId,[])
       groups.get(rel.packageId).push(rel)
+    }
+    if(!forSkins){
+      for(const inst of state.officialPlugins??[]){
+        if(isOfficialSkinId(inst.packageId)||groups.has(inst.packageId))continue
+        const preset=OFFICIAL_PLUGIN_PRESETS[inst.packageId]
+        groups.set(inst.packageId,[{
+          id:inst.releaseId??`${inst.packageId}@${inst.version}`,
+          packageId:inst.packageId,
+          version:inst.version,
+          publisher:'shiqi',
+          supported:true,
+          title:preset?.title??inst.title??inst.packageId,
+          summary:preset?.summary??inst.summary??'十七°OS 官方发布与维护的功能扩展插件。',
+          overview:preset?.overview??inst.overview??'',
+          licenseType:inst.licenseType??'proprietary',
+          license:inst.license??null,
+          repositoryUrl:inst.repositoryUrl??null,
+          category:preset?.category??inst.category??'官方插件',
+          requestedPermissions:inst.requestedPermissions??[],
+        }])
+      }
     }
     if(!forSkins&&!groups.has('shiqi.marketplace')&&state.installed){
       groups.set('shiqi.marketplace',[{
@@ -702,14 +753,40 @@ export function createMarketController({
         versionsCount:versions.length,
       })
     }
+    const officialPluginIds=new Set((state.officialPlugins??[]).map(item=>item.packageId))
+    for(const item of state.officialPlugins??[]){
+      const versions=officialGroups.get(item.packageId)??[]
+      const latest=versions[0]
+      const preset=OFFICIAL_PLUGIN_PRESETS[item.packageId]
+      items.push({
+        scope:'official',
+        isMarketSelf:false,
+        packageId:item.packageId,
+        title:preset?.title||latest?.title||item.title||item.packageId,
+        summary:preset?.summary||latest?.summary||item.summary||'十七°OS 官方签名功能插件。',
+        version:item.version,
+        latestVersion:latest?.version??item.version,
+        latestReleaseId:latest?.id??item.releaseId??null,
+        supported:latest?.supported??true,
+        enabled:item.enabled!==false,
+        publisher:'shiqi',
+        signingKey:item.signingKey,
+        publisherLabel:'十七°OS 官方',
+        licenseType:item.licenseType??latest?.licenseType??'proprietary',
+        license:item.license??latest?.license??null,
+        versionsCount:Math.max(1,versions.length),
+      })
+    }
     for(const item of state.community??[]){
+      if(item.delivery==='official-plugin-v1'||officialPluginIds.has(item.packageId))continue
       const merged=listed.get(item.packageId)??item
+      const preset=item.publisher==='shiqi'?OFFICIAL_PLUGIN_PRESETS[item.packageId]:null
       items.push({
         scope:'community',
         isMarketSelf:false,
         packageId:item.packageId,
-        title:merged.title||item.packageId,
-        summary:merged.summary||'已安装的第三方签名插件。',
+        title:preset?.title||merged.title||item.packageId,
+        summary:preset?.summary||merged.summary||'已安装的第三方签名插件。',
         version:item.version,
         listing:merged.listing??null,
         enabled:item.enabled!==false,
@@ -855,9 +932,10 @@ export function createMarketController({
       ?(state.communitySkinCatalog??[])
       :[...externalIndex,...(state.communityCatalog??[])]
     const listed=new Map(directorySource.map(item=>[item.packageId,{...item,listing:item}]))
+    const officialPluginIds=new Set((state.officialPlugins??[]).map(item=>item.packageId))
     const installedCommunitySource=skinMode
       ?(catalogData.communitySkins??state.communitySkins??[])
-      :(catalogData.community??state.community??[])
+      :(catalogData.community??state.community??[]).filter(item=>item.delivery!=='official-plugin-v1'&&!officialPluginIds.has(item.packageId))
     for(const item of installedCommunitySource){
       listed.set(item.packageId,{...listed.get(item.packageId),...item,installed:true})
     }
@@ -1176,6 +1254,8 @@ export function createMarketController({
     const skinMode=isSkinMode()
     const d=OFFICIAL_SKIN_PRESETS[pkgId]?.iconPath
       ?OFFICIAL_SKIN_PRESETS[pkgId].iconPath
+      :!skinMode&&OFFICIAL_PLUGIN_PRESETS[pkgId]?.iconPath
+      ?OFFICIAL_PLUGIN_PRESETS[pkgId].iconPath
       :pkgId==='default'
       ?'M12 4v2M12 18v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M4 12h2M18 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'
       :skinMode
@@ -1475,8 +1555,9 @@ export function createMarketController({
       const isMarketPkg=pkgId==='shiqi.marketplace'
       const isBuiltinWarm=isSkinMode()&&pkgId===BUILTIN_DEFAULT_SKIN_ID
       const skin=state.skins?.find(item=>item.packageId===pkgId)
-      const installedVer=isBuiltinWarm?marketText('skin.builtin.version'):(isMarketPkg?state.installed?.version:skin?.version)
-      const enabled=isBuiltinWarm?true:(isMarketPkg?state.enabled:skin?.enabled)
+      const officialPlugin=!isSkinMode()?state.officialPlugins?.find(item=>item.packageId===pkgId):null
+      const installedVer=isBuiltinWarm?marketText('skin.builtin.version'):(isMarketPkg?state.installed?.version:(skin?.version??officialPlugin?.version))
+      const enabled=isBuiltinWarm?true:(isMarketPkg?state.enabled:(skin?skin.enabled:officialPlugin?.enabled))
       const hasUpgrade=!isBuiltinWarm&&latest.supported&&installedVer&&compareVersions(latest.version,installedVer)>0
       const verifiedSkin=isSkinMode()?verifiedSkins.find(v=>v.packageId===pkgId):null
       const isUsingSkin=isSkinMode()&&enabled&&isSkinCurrentlySelected(isBuiltinWarm?'default':verifiedSkin?.ref,pkgId)
@@ -1890,9 +1971,10 @@ export function createMarketController({
     const pkgId=latest.packageId
     const isMarketPkg=pkgId==='shiqi.marketplace'
     const skin=state.skins?.find(item=>item.packageId===pkgId)
-    const installedVer=isMarketPkg?state.installed?.version:skin?.version
-    const enabled=isMarketPkg?state.enabled:skin?.enabled
-    const rollbackVersion=isMarketPkg?state.previous?.version:skin?.previousVersion
+    const officialPlugin=!isSkinMode()?state.officialPlugins?.find(item=>item.packageId===pkgId):null
+    const installedVer=isMarketPkg?state.installed?.version:(skin?.version??officialPlugin?.version)
+    const enabled=isMarketPkg?state.enabled:(skin?skin.enabled:officialPlugin?.enabled)
+    const rollbackVersion=isMarketPkg?state.previous?.version:(skin?.previousVersion??officialPlugin?.previousVersion)
     const hasUpgrade=latest.supported&&installedVer&&compareVersions(latest.version,installedVer)>0
     const verifiedSkin=isSkinMode()?verifiedSkins.find(v=>v.packageId===pkgId):null
     const isUsingSkin=isSkinMode()&&enabled&&isSkinCurrentlySelected(verifiedSkin?.ref,pkgId)
@@ -1978,7 +2060,7 @@ export function createMarketController({
         const rbBtn=button('回退至 v'+rollbackVersion,()=>requestOfficialAction('rollback',target),'回退到上一已安装版本')
         actions.append(rbBtn)
       }
-      if(skin||isMarketPkg){
+      if(skin||officialPlugin||isMarketPkg){
         const removeBtn=button('移除'+itemNoun,()=>requestOfficialAction('uninstall',target),
           isMarketPkg?'卸载独立插件市场并退回纯极简核心（后续可在设置→关于页重新安装）':('移除此'+itemNoun))
         removeBtn.className='btn-danger'

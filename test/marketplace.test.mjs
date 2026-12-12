@@ -9,7 +9,7 @@ import {CommunityArchives} from '../host/community-archives.mjs'
 import {installedDockContributions} from '../host/dock-contributions.mjs'
 import {admitHostContribution,HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
 import {packageManifest} from '../plugins/sdk/schema.mjs'
-import {generateAuthorKey,releaseStatement,sha256,signStatement} from '../plugins/sdk/sign.mjs'
+import {canonicalJson,generateAuthorKey,releaseStatement,sha256,signStatement} from '../plugins/sdk/sign.mjs'
 import {encodeTar} from '../plugins/sdk/tar.mjs'
 import {existsSync} from 'node:fs'
 
@@ -516,4 +516,67 @@ test('multi-mirror catalogUrls and packageBaseUrls failover across GitHub and of
   const stSkin=await act(host,'install','shiqi.skin.warm@0.1.0')
   assert.equal(stSkin.skins.length,1)
   assert.equal(hits.slice(hitsBeforeSkin).some(u=>u.includes('github.com')),false,'healthy primary package mirror serves skin directly')
+})
+
+test('official catalog scales past 16 releases, projects signed release meta for future plugins, and stores CAS catalogDigest',async()=>{
+  const pluginPkg=(packageId,version)=>{
+    const contrib=Buffer.from(canonicalJson({
+      contract:HOST_CONTRIBUTION,
+      packageId,
+      contributions:[{contract:HOST_CONTRIBUTION,id:'p.panel',family:'view',point:'panel',scope:'user',required:false,permissions:[]}],
+    })+'\n')
+    const views=Buffer.from(canonicalJson({schema:'s17.desktop.text-views/1',views:[{id:'p.panel',title:'预设中心',body:'预设工作台'}]})+'\n')
+    const manifest={schema:'s17.plugin/0-candidate',publisher:{id:'shiqi',name:'十七°',signingKey:author.keyId},
+      package:packageManifest({packageId,version,components:[{componentId:'app',kind:'app',transport:'none'}]}),
+      compatibility:{hostContract:{min:1,max:1},platforms:['any']},contributions:{tools:[],views:[]},
+      files:[
+        {path:'host-contributions.v1.json',bytes:contrib.length,sha256:sha256(contrib)},
+        {path:'host-views.v1.json',bytes:views.length,sha256:sha256(views)},
+      ]}
+    return signFixture(manifest,[{path:'host-contributions.v1.json',data:contrib},{path:'host-views.v1.json',data:views}])
+  }
+  const bulk=Array.from({length:24},(_,i)=>pluginPkg(`shiqi.future.p${i+1}`,'0.1.0'))
+  const presetPkg=pluginPkg('shiqi.presets','0.1.0')
+  const presetRowWithMeta={
+    ...presetPkg.row,
+    meta:{
+      title:'工作台预设中心',
+      summary:'一键切换极简对话、AI 研发与自定义首页布局组合预设。',
+      category:'预设与效率',
+      licenseType:'open-source',
+      license:'MIT',
+    },
+  }
+  const allPkgs=[first,...bulk,presetPkg]
+  const body=envelope(8,[first.row,...bulk.map(x=>x.row),presetRowWithMeta])
+  const store=new ControlStore(resolve(run,'scalable-official-catalog'))
+  const archives=new CommunityArchives(resolve(run,'scalable-official-archives'))
+  const marketArchives=new CommunityArchives(resolve(run,'scalable-official-mkt'))
+  const host=new Marketplace({
+    store,source,archives,marketArchives,now:()=>now,
+    fetcher:async url=>{
+      if(url===catalogUrl)return new Response(body)
+      for(const p of allPkgs){
+        const file=ordinary+p.row.packageId+'-'+p.row.version+'.s17plugin'
+        if(url===file)return new Response(p.archive)
+        if(url===file+'.sig.json')return new Response(p.signature)
+      }
+      return new Response('not found',{status:404})
+    },
+  })
+  const cat=await host.catalog()
+  assert.equal(cat.releases.length,26)
+  const projectedPreset=cat.pluginReleases.find(r=>r.packageId==='shiqi.presets')
+  assert.equal(projectedPreset?.title,'工作台预设中心')
+  assert.equal(projectedPreset?.category,'预设与效率')
+  assert.equal(projectedPreset?.licenseType,'open-source')
+
+  await act(host,'install','shiqi.presets@0.1.0')
+  const rawState=await store.read()
+  const rec=rawState.community.find(r=>r.packageId==='shiqi.presets')
+  assert.equal(rec.catalog,undefined,'official plugin witness must use CAS catalogDigest rather than inline base64 catalog')
+  assert.match(rec.catalogDigest,/^sha256:[0-9a-f]{64}$/)
+  assert.ok(Buffer.byteLength(JSON.stringify(rawState))<4096)
+  const cold=new Marketplace({store,source,archives,marketArchives,now:()=>now,fetcher:async()=>{throw Error('offline')}})
+  assert.equal((await cold.dockContributions()).some(c=>c.title==='预设中心'),true)
 })
