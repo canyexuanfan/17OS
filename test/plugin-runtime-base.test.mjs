@@ -191,11 +191,11 @@ test('author-runtime-v1 schema rejects path traversal, missing files, non-stdio 
     manifest:{package:{components:[{componentId:'main',kind:'app',transport:'none'}]}},
   }).reason,'worker-transport')
 
-  // Importing reserved provider:market rejected
+  // Importing provider:market, provider:settings, provider:workspace is admitted in 0.1.30+ open capability bus
   assert.equal(admitAuthorRuntime(encode({
     ...baseDoc,
-    imports:['provider:market'],
-  }),{entries,manifest:validManifest}).reason,'import-capability')
+    imports:['provider:market','provider:settings','provider:workspace'],
+  }),{entries,manifest:validManifest}).status,'valid')
 
   // Undeclared permission on contribution row rejected by inspectAuthorPackage
   const signer=generateAuthorKey()

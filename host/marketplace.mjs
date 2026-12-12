@@ -237,6 +237,51 @@ const OFFICIAL_METADATA={
     category:'开发与创作',
     requestedPermissions:['process.spawn','workspace.read','workspace.write'],
   },
+  'shiqi.env.python':{
+    title:'Python 基础环境',
+    summary:'跨平台（Windows / macOS / Linux）自动检测与多源镜像免管理员静默补齐 Python 3.12 & uv 运行时环境。',
+    overview:[
+      '## 功能简介',
+      '为 Kimi Code CLI、Aider、各类 uvx / Python MCP 服务及自动化脚本提供零配置、跨平台隔离的 Python 与 `uv` 高速包管理工具链。',
+      '## 主要特性',
+      '- **深度识别并过滤系统假桩**：自动扫描本机 PythonCore 注册表、Anaconda / Miniforge、pyenv、Homebrew 与非 C 盘目录，自动过滤 Windows `WindowsApps\\python.exe` 商店空壳桩与未装 CLT 时的 macOS `/usr/bin/python3` 弹窗桩。',
+      '- **免管理员多源静默部署**：本机未安装合格 Python (>= 3.10) 或 `uv` 时，自动多源回退下载 SHA-256 锁定的官方 `uv` 并在插件数据目录内部署便携版 CPython 3.12，内置清华 TUNA / 阿里云 / 腾讯云 / 华为云 PyPI 镜像加速，全程不写 C 盘、不改全局环境变量。',
+    ].join('\n'),
+    licenseType:'open-source',
+    license:'MIT',
+    repositoryUrl:'https://github.com/canyexuanfan/17OS',
+    category:'运行环境',
+    requestedPermissions:['network.https','process.spawn'],
+  },
+  'shiqi.agent-hub':{
+    title:'Agent 接入与管理',
+    summary:'自动探测本机 20+ 款国内外 CLI Agent 与桌面 IDE，支持联动插件市场自动补齐 Node.js / Python / Git 环境并一键内置安装。',
+    overview:[
+      '## 功能简介',
+      '统一扫描并管理 Claude Code、Codex、Gemini CLI、Qwen Code、DeepSeek Harness、Kimi CLI、Aider、Antigravity、Trae、Cursor、Qoder、ZCode、CodeBuddy 等全谱系研发 Agent。',
+      '## 主要特性',
+      '- **全盘与注册表深度探测**：自动识别非系统盘安装、Windows 注册表、macOS 应用包及用户目录中的 CLI 与 IDE 本体。',
+      '- **跨插件自动补齐运行环境**：点击一键内置安装时，若缺失所需的 `Node.js / Python / Git 基础环境` 插件，自动通过跨插件市场总线下载验签安装并启用，单次点击开箱即用。',
+    ].join('\n'),
+    licenseType:'proprietary',
+    license:null,
+    repositoryUrl:null,
+    category:'Agent 与模型',
+    requestedPermissions:['network.https','process.spawn','workspace.read','workspace.write'],
+  },
+  'shiqi.resources':{
+    title:'资源与任务',
+    summary:'融入「设置 → 运行状态」的通俗化进程职责解读、独占物理内存/CPU 实时观测与跨插件后台任务安全取消面板。',
+    overview:[
+      '## 功能简介',
+      '用大白话清晰翻译每个子进程的真实职责与自动释放时机，实时观测专用工作集与单核 CPU 占比，并按需发现、安全取消各插件后台任务。',
+    ].join('\n'),
+    licenseType:'open-source',
+    license:'MIT',
+    repositoryUrl:'https://github.com/canyexuanfan/17OS',
+    category:'运行状态',
+    requestedPermissions:['process.spawn'],
+  },
 }
 
 const isDeliveredPluginRecord=record=>record?.delivery===AUTHOR_DECLARATION||

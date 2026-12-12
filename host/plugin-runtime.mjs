@@ -9,7 +9,7 @@ import {sha256} from '../plugins/sdk/sign.mjs'
 export const MAX_PLUGIN_LEASES=64
 export const MAX_RPC_LINE_BYTES=512*1024
 export const MAX_RPC_PARAMS_BYTES=256*1024
-export const MAX_RPC_DEPTH=4
+export const MAX_RPC_DEPTH=8
 
 const ID_RE=/^[a-z0-9][a-z0-9._-]{0,79}$/
 const METHOD_RE=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/
@@ -91,6 +91,7 @@ export class PluginRuntime {
   #loadShellAssets
   #execPath
   #onRevoked
+  #systemProviders
   #leases=new Map()
   #workers=new Map()
   #spawning=new Map()
@@ -103,6 +104,7 @@ export class PluginRuntime {
     loadShellAssets=null,
     execPath=process.execPath,
     onRevoked=null,
+    systemProviders=null,
   }){
     this.#openMarketplace=openMarketplace
     this.#cacheRoot=cacheRoot
@@ -110,6 +112,7 @@ export class PluginRuntime {
     this.#loadShellAssets=loadShellAssets
     this.#execPath=execPath
     this.#onRevoked=onRevoked
+    this.#systemProviders=systemProviders
   }
 
   activeWorkerCount(){
@@ -278,7 +281,11 @@ export class PluginRuntime {
       const capability=payload?.capability
       if(!isSupportedRuntimeCapability(capability)||!lease.allowedImports.has(capability))
         throw Error('plugin capability import not authorized')
-      return market.listRuntimeProviders(capability,live)
+      const [sysProviders,runtimeProviders]=await Promise.all([
+        this.#systemProviders?.list?.(capability,live)??[],
+        market.listRuntimeProviders(capability,live),
+      ])
+      return [...sysProviders,...runtimeProviders]
     }
 
     if(action==='callProvider'){
@@ -307,6 +314,22 @@ export class PluginRuntime {
 
   async #invokeExportedProvider({callerPackageId,targetPackageId,capability,method,params,depth,live}){
     if(depth>=MAX_RPC_DEPTH)throw Error('plugin RPC call depth exceeded')
+    const handledBySystem=typeof this.#systemProviders?.handles==='function'
+      ?this.#systemProviders.handles(targetPackageId,capability)
+      :(Array.isArray(await this.#systemProviders?.list?.(capability,live))
+          ?(await this.#systemProviders.list(capability,live)).some(p=>p?.packageId===targetPackageId)
+          :false)
+    if(handledBySystem){
+      return this.#systemProviders.call({
+        callerPackageId,
+        packageId:targetPackageId,
+        capability,
+        method,
+        params,
+        depth:depth+1,
+        live,
+      })
+    }
     const market=await this.#openMarketplace()
     const target=await market.resolveRuntimePackage(targetPackageId,live)
     if(!target||!target.runtime.worker||!live())throw Error('target provider plugin unavailable')
@@ -598,7 +621,12 @@ export class PluginRuntime {
         const capability=payload.capability
         if(!isSupportedRuntimeCapability(capability)||!handle.allowedImports.has(capability))
           throw Error('plugin capability import not authorized')
-        reply(true,await market.listRuntimeProviders(capability,()=>!handle.closing&&!this.#closed))
+        const liveCheck=()=>!handle.closing&&!this.#closed
+        const [sysProviders,runtimeProviders]=await Promise.all([
+          this.#systemProviders?.list?.(capability,liveCheck)??[],
+          market.listRuntimeProviders(capability,liveCheck),
+        ])
+        reply(true,[...sysProviders,...runtimeProviders])
         return
       }
       if(action==='callProvider'){

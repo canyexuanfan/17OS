@@ -27,6 +27,24 @@ import {
 import {ENV_GIT_PACKAGE,PORTABLE_GIT_RELEASES,envGitText,resetEnvGitLocale,setEnvGitLocale} from '../plugins/env-git/index.mjs'
 import {buildEnvGitPluginPackage} from '../plugins/env-git/package.mjs'
 import {
+  ENV_PYTHON_PACKAGE,
+  LOCKED_PORTABLE_UV_SHA256,
+  envPythonText,
+  resetEnvPythonLocale,
+  setEnvPythonLocale,
+} from '../plugins/env-python/index.mjs'
+import {buildEnvPythonPluginPackage} from '../plugins/env-python/package.mjs'
+import {
+  PythonToolchainManager,
+  isStubPythonBinary,
+  meetsMinimumPython,
+  parsePythonVersion,
+  parseUvVersion,
+  resolvePortableUvArchiveSpec,
+  sanitizePythonExecutionEnv,
+} from '../plugins/env-python/toolchain.mjs'
+import {summarizeProcessRows} from '../host/platform-info.mjs'
+import {
   GitToolchainManager,
   assertSafeGitArgs,
   isDarwinAppleShimGitPath,
@@ -38,14 +56,28 @@ import {
 import {GIT_PACKAGE,gitText,resetGitLocale,setGitLocale} from '../plugins/git/index.mjs'
 import {
   GitRepositoryService,
+  buildSplitDiffRows,
+  classifyBranchSwitchFailure,
   computeCommitGraphLayout,
+  parseAICommitDraft,
   parsePorcelainStatusZ,
   parseUnifiedDiff,
+  synthesizeFallbackCommitDraft,
   validBranchName,
   validRelativeGitPath,
 } from '../plugins/git/git-service.mjs'
 import {buildGitPluginPackage} from '../plugins/git/package.mjs'
 import {sha256,verifySignedStatement} from '../plugins/sdk/sign.mjs'
+import {
+  RESOURCES_SETTINGS_ID,
+  buildRedactedDiagnosticReport,
+  classifyProcessRows,
+  computeResidentSnapshotSummary,
+  sortProcessRows,
+} from '../plugins/resources/index.mjs'
+import {buildResourcesPluginPackage,RESOURCES_PACKAGE} from '../plugins/resources/package.mjs'
+import {TaskSources} from '../plugins/resources/tasks.mjs'
+import {setTimeout as pause} from 'node:timers/promises'
 
 const root=resolve(fileURLToPath(new URL('../',import.meta.url)))
 const managedTmp=join(root,'.workspace','tmp')
@@ -60,10 +92,11 @@ function makeTestKeyPair(){
   }
 }
 
-test('shiqi.env.node, shiqi.env.git, and shiqi.git enforce zero cross-plugin imports, zero hardcoded colors, paired :hover, and zero scattered CJK',async()=>{
+test('shiqi.env.node, shiqi.env.git, shiqi.env.python, and shiqi.git enforce zero cross-plugin imports, zero hardcoded colors, paired :hover, and zero scattered CJK',async()=>{
   const pluginSpecs=[
     {dir:'env-node',css:'env-node.css',files:['index.mjs','toolchain.mjs','worker.mjs','runtime-ui.mjs','package.mjs']},
     {dir:'env-git',css:'env-git.css',files:['index.mjs','toolchain.mjs','worker.mjs','runtime-ui.mjs','package.mjs']},
+    {dir:'env-python',css:'env-python.css',files:['index.mjs','toolchain.mjs','worker.mjs','runtime-ui.mjs','package.mjs']},
     {dir:'git',css:'git.css',files:['index.mjs','git-service.mjs','worker.mjs','runtime-ui.mjs','package.mjs']},
   ]
 
@@ -92,7 +125,7 @@ test('shiqi.env.node, shiqi.env.git, and shiqi.git enforce zero cross-plugin imp
     for(const file of spec.files){
       const src=await readFile(join(root,'plugins',spec.dir,file),'utf8')
       assert.equal(
-        /\.\.\/(?:conversation|sessions|context|usage|trace|env-node|env-git|git)\//.test(src),
+        /\.\.\/(?:conversation|sessions|context|usage|trace|env-node|env-git|env-python|git|marketplace|resources|agent-hub)\//.test(src),
         false,
         `plugins/${spec.dir}/${file} must have zero cross-plugin internal imports`,
       )
@@ -109,13 +142,16 @@ test('shiqi.env.node, shiqi.env.git, and shiqi.git enforce zero cross-plugin imp
   try{
     setEnvNodeLocale({'ui.title':'Node Runtime'})
     setEnvGitLocale({'ui.title':'Git Runtime'})
+    setEnvPythonLocale({'ui.title':'Python Runtime'})
     setGitLocale({'pkg.panelTitle':'Git Workbench'})
     assert.equal(envNodeText('ui.title'),'Node Runtime')
     assert.equal(envGitText('ui.title'),'Git Runtime')
+    assert.equal(envPythonText('ui.title'),'Python Runtime')
     assert.equal(gitText('pkg.panelTitle'),'Git Workbench')
   }finally{
     resetEnvNodeLocale()
     resetEnvGitLocale()
+    resetEnvPythonLocale()
     resetGitLocale()
   }
 })
@@ -324,7 +360,11 @@ test('author-runtime-v1 packages build cleanly and shiqi.git collaborates with s
       buildGitPluginPackage({outDir:join(pkgOut,'git'),workRoot:suiteDir,privateKeyPem,signingKey}),
     ])
 
-    for(const pkg of [nodePkg,envGitPkg,gitPkg]){
+    const packages=[nodePkg,envGitPkg,gitPkg]
+    if(process.platform==='win32'&&process.arch==='x64'){
+      packages.push(await buildResourcesPluginPackage({outDir:join(pkgOut,'resources'),workRoot:suiteDir,privateKeyPem,signingKey}))
+    }
+    for(const pkg of packages){
       assert.equal(verifySignedStatement(pkg.signed,signingKey).ok,true)
       const admitted=assertAuthorCompatibility({
         envelope:pkg.envelope,
@@ -332,6 +372,11 @@ test('author-runtime-v1 packages build cleanly and shiqi.git collaborates with s
         requestedPermissions:pkg.envelope.manifest.package.requestedPermissions,
       })
       assert.ok(Array.isArray(admitted)&&admitted.length>=1)
+      if(pkg.envelope.manifest.package.packageId===RESOURCES_PACKAGE){
+        const settingsProj=admitted.find(item=>item.contributionId===RESOURCES_SETTINGS_ID)
+        assert.ok(settingsProj,'shiqi.resources must project view:settings contribution')
+        assert.equal(settingsProj.settingsTarget,'diagnostics','shiqi.resources settings view must mount in diagnostics tab')
+      }
     }
 
     // Install all 3 signed packages into an isolated 0.1.25 Marketplace + PluginRuntime
@@ -350,7 +395,7 @@ test('author-runtime-v1 packages build cleanly and shiqi.git collaborates with s
     const catalogRows=[]
     const assetsByUrl=new Map()
 
-    for(const pkg of [nodePkg,envGitPkg,gitPkg]){
+    for(const pkg of packages){
       const packageId=pkg.envelope.manifest.package.packageId
       const version=pkg.envelope.manifest.package.version
       const sigBytes=await readFile(pkg.outputs.signature)
@@ -397,7 +442,7 @@ test('author-runtime-v1 packages build cleanly and shiqi.git collaborates with s
     })
     await market.catalog(()=>true)
 
-    for(const pkg of [nodePkg,envGitPkg,gitPkg]){
+    for(const pkg of packages){
       const spec=`${pkg.envelope.manifest.package.packageId}@${pkg.envelope.manifest.package.version}`
       const plan=await market.prepare('install',spec)
       await market.commit(plan.id,()=>true)
@@ -412,6 +457,38 @@ test('author-runtime-v1 packages build cleanly and shiqi.git collaborates with s
         cssBytes:Buffer.from(':root{--paper:#faf9f5;--ink:#1b1a18}\n'),
       }),
     })
+
+    if(packages.length===4){
+      assert.equal(runtime.activeWorkerPid(RESOURCES_PACKAGE),null)
+      const resLease=await runtime.openViewLease(RESOURCES_PACKAGE,RESOURCES_SETTINGS_ID)
+      assert.ok(resLease,'expected openViewLease for resources.settings')
+      const desc=await runtime.handleFrameCall(resLease.token,'callSelf',{method:'resources.v1.describe',params:null})
+      assert.equal(desc.schema,'s17.resources.backend/1')
+      assert.equal(desc.supportsProcessSampling,true)
+      const sources=await runtime.handleFrameCall(resLease.token,'callSelf',{method:'resources.v1.taskSources',params:null})
+      assert.deepEqual(sources.unavailable,[])
+      assert.deepEqual(sources.sources.map(item=>item.packageId).sort(),[ENV_GIT_PACKAGE,ENV_NODE_PACKAGE])
+      assert.equal(runtime.activeWorkerPid(ENV_GIT_PACKAGE),null)
+      assert.equal(runtime.activeWorkerPid(ENV_NODE_PACKAGE),null)
+      const snapshot=await runtime.handleFrameCall(resLease.token,'callSelf',{method:'resources.v1.snapshot',params:null})
+      assert.equal(snapshot.schema,'s17.resources.snapshot/1')
+      assert.equal(snapshot.rootPid,process.pid)
+      assert.ok(snapshot.totals.workingSetBytes.value>0)
+      assert.equal(snapshot.processes.find(item=>item.role==='monitor')?.pid,runtime.activeWorkerPid(RESOURCES_PACKAGE))
+      assert.ok(snapshot.processes.some(item=>item.role==='sampler'))
+      assert.equal(snapshot.processes.find(item=>item.pid===process.pid).cpuPercentOfCore,null)
+      await pause(2050)
+      const sampled=await runtime.handleFrameCall(resLease.token,'callSelf',{method:'resources.v1.snapshot',params:null})
+      assert.ok(Number.isFinite(sampled.processes.find(item=>item.pid===process.pid).cpuPercentOfCore))
+      assert.deepEqual(await runtime.handleFrameCall(resLease.token,'callSelf',{method:'resources.v1.release',params:null}),{released:true})
+      const afterRelease=await runtime.handleFrameCall(resLease.token,'callSelf',{method:'resources.v1.snapshot',params:null})
+      assert.equal(afterRelease.processes.find(item=>item.pid===process.pid).cpuPercentOfCore,null)
+      for(const source of sources.sources){
+        const page=await runtime.handleFrameCall(resLease.token,'callSelf',{method:'resources.v1.taskList',params:{source}})
+        assert.deepEqual(page.items,[])
+      }
+      assert.equal(runtime.closeViewLease(resLease.token),true)
+    }
 
     // 1. Lease & call shiqi.env.node worker
     const nodeLease=await runtime.openViewLease(ENV_NODE_PACKAGE,'env.node.settings')
@@ -453,6 +530,13 @@ test('author-runtime-v1 packages build cleanly and shiqi.git collaborates with s
     })
     assert.equal(fallbackBoot.repo.isGitRepo,true)
     assert.equal(fallbackBoot.toolchain.managed,false,'shiqi.git must fall back cleanly to system git when shiqi.env.git is disabled')
+    if(packages.length===4){
+      const sources=await runtime.callPackageWorker(RESOURCES_PACKAGE,'resources.v1.taskSources')
+      assert.deepEqual(sources.sources.map(item=>item.packageId),[ENV_NODE_PACKAGE])
+      const deadline=Date.now()+5500
+      while(runtime.activeWorkerPid(RESOURCES_PACKAGE)&&Date.now()<deadline)await pause(100)
+      assert.equal(runtime.activeWorkerPid(RESOURCES_PACKAGE),null)
+    }
   }finally{
     await runtime?.closeAll?.()
     await rm(suiteDir,{recursive:true,force:true})
@@ -602,6 +686,10 @@ test('cross-OS (win32 / darwin / linux) adaptation and automatic zero-touch inst
     assert.equal(installedMacGit.ready,true)
     assert.equal(installedMacGit.activeSource,'portable')
     assert.equal(installedMacGit.gitVersion,'2.56.1')
+    const [gitJob]=bareMacGitMgr.listTasks().items
+    assert.equal(gitJob.kind,'toolchain.install')
+    assert.equal(gitJob.state,'completed')
+    assert.equal(gitJob.actions.cancel,false)
     assert.equal(gitDownloads,1)
     assert.ok(installedMacGit.envPatch.GIT_EXEC_PATH.endsWith(join('libexec','git-core')))
     assert.ok(installedMacGit.envPatch.GIT_TEMPLATE_DIR.endsWith(join('share','git-core','templates')))
@@ -769,6 +857,69 @@ test('InkNexus-style built-in runtime hardening: dirty-host sanitizers, strict B
 })
 
 
+test('resource task control binds the discovered version, normalizes bilingual titles, redacts diagnostics, and uses zero hardcoded CSS colors',async()=>{
+  const row={packageId:'test.runner',contributionId:'test.runner.jobs',scope:'user',version:'0.1.0',
+    title:{zh:'自定义受管任务源',en:'Custom Runner'},
+    methods:['tasks.v1.cancel','tasks.v1.list']}
+  const calls=[]
+  const tasks=new TaskSources(async(action,params)=>{
+    if(action==='listProviders')return params.capability==='service:runner'?[row]:[]
+    calls.push(params)
+    return {id:'job-1',revision:2,state:'canceling',token:'must-not-be-exposed'}
+  })
+  const [source]=(await tasks.discover()).sources
+  assert.equal(source.title,'自定义受管任务源')
+  const input={source,id:'job-1',revision:1,token:'owner-issued-token'}
+  await assert.rejects(tasks.act('cancel',{...input,token:undefined}),{code:'invalid_task_action'})
+  await assert.rejects(tasks.act('cancel',{...input,source:{...source,version:'0.0.1'}}),{code:'task_source_changed'})
+  await assert.rejects(tasks.act('cancel',{...input,scopeId:'other-workspace'}),{code:'invalid_task_scope'})
+  await assert.rejects(tasks.act('retry',input),{code:'task_action_unavailable'})
+  assert.deepEqual(calls,[])
+  assert.deepEqual(await tasks.act('cancel',input),{id:'job-1',revision:2,state:'canceling'})
+  assert.deepEqual(calls,[{capability:'service:runner',packageId:row.packageId,method:'tasks.v1.cancel',
+    params:{id:'job-1',revision:1,token:'owner-issued-token'}}])
+
+  // Process tree grouping, sorting & strict privacy redaction
+  const mockSnap={
+    status:'ok',
+    capturedAt:1797000000000,
+    platform:'win32',
+    arch:'x64',
+    rootPid:100,
+    observedProcessCount:4,
+    packageAttribution:'monitor-only',
+    totals:{privateWorkingSetBytes:{value:90_000_000,measured:4}},
+    processes:[
+      {pid:100,ppid:0,role:'host',name:'electron.exe',processKind:'host-main',processInstance:'100:1',privateWorkingSetBytes:50_000_000,workingSetBytes:80_000_000,privateCommitBytes:60_000_000,cpuPercentOfCore:0.4},
+      {pid:120,ppid:100,role:'descendant',name:'electron.exe',processKind:'chromium-gpu',processInstance:'120:2',privateWorkingSetBytes:25_000_000,workingSetBytes:40_000_000,privateCommitBytes:30_000_000,cpuPercentOfCore:1.2},
+      {pid:150,ppid:120,role:'descendant',name:'secret-private-cli.exe',processKind:'tool-external',processInstance:'150:3',privateWorkingSetBytes:10_000_000,workingSetBytes:12_000_000,privateCommitBytes:11_000_000,cpuPercentOfCore:3.5},
+      {pid:180,ppid:100,role:'monitor',name:'electron.exe',processKind:'self-worker',processInstance:'180:4',privateWorkingSetBytes:5_000_000,workingSetBytes:8_000_000,privateCommitBytes:6_000_000,cpuPercentOfCore:0.1},
+    ],
+  }
+  const classified=classifyProcessRows(mockSnap)
+  assert.deepEqual(classified.map(r=>r.groupKey),['host','shell','tools','self'])
+  assert.deepEqual(classified.map(r=>r.depth),[0,1,2,1])
+  assert.equal(classified[0].displayTitle,'十七°OS 主控与窗口内核')
+  assert.equal(classified[1].displayTitle,'图形合成与界面加速进程')
+  assert.ok(classified[1].dutyExplain.includes('图形合成')&&classified[1].lifecycleExplain.length>10)
+  assert.equal(sortProcessRows(classified,'cpu')[0].pid,150)
+
+  const tasksMap=new Map([['k1',{loaded:true,items:[{id:'secret-task-uuid-999',state:'running'}]}]])
+  const reportJson=JSON.stringify(buildRedactedDiagnosticReport({
+    describe:{schema:'s17.resources.backend/1',supportsProcessSampling:true},
+    snapshot:mockSnap,
+    sources:[source],
+    tasksBySourceKey:tasksMap,
+  }))
+  assert.equal(reportJson.includes('secret-private-cli.exe'),false,'redacted diagnostic must omit process names')
+  assert.equal(reportJson.includes('chromium-gpu'),false,'redacted diagnostic must omit detailed process kinds')
+  assert.equal(reportJson.includes('secret-task-uuid-999'),false,'redacted diagnostic must omit task IDs')
+  assert.equal(reportJson.includes('owner-issued-token'),false,'redacted diagnostic must omit tokens')
+
+  const cssText=await readFile(join(root,'plugins','resources','resources.css'),'utf8')
+  assert.equal(/#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/.test(cssText),false,'resources.css must contain zero hardcoded color literals')
+})
+
 test('environment installation cancellation, component health, and stale shim withdrawal',async()=>{
   await mkdir(managedTmp,{recursive:true})
   const dir=await mkdtemp(join(managedTmp,'env012-guard-'))
@@ -808,8 +959,20 @@ test('environment installation cancellation, component health, and stale shim wi
     const install=node.installPortable()
     const refused=assert.rejects(install,{code:'install_canceled'})
     await started
+    const [running]=node.listTasks().items
+    assert.equal(running.state,'running')
+    assert.equal(running.progress.phase,'downloading')
+    const peer={kind:'peer',packageId:RESOURCES_PACKAGE,capability:'service:runner'}
+    assert.throws(()=>node.cancelTask(running,peer),{code:'task_cancel_not_authorized'})
+    const grant=node.authorizeTaskCancel({...running,audience:RESOURCES_PACKAGE})
+    assert.throws(()=>node.cancelTask(grant,{...peer,packageId:'someone.else'}),{code:'task_cancel_not_authorized'})
+    assert.equal(node.cancelTask(grant,peer).state,'canceling')
+    assert.throws(()=>node.cancelTask(grant,peer),{code:'task_changed'})
     const removed=await node.removePortable()
     await refused
+    assert.equal(node.listTasks().items[0].state,'canceled')
+    assert.equal(node.listTasks().items[0].id,running.id)
+    assert.equal(JSON.stringify(node.listTasks()).includes(grant.token),false)
     assert.equal(grabbedSignal.aborted,true)
     assert.equal(removed.portable.installed,false)
     assert.equal(removed.config.autoInstallMissing,false)
@@ -828,3 +991,286 @@ test('environment installation cancellation, component health, and stale shim wi
     await assert.rejects(git.verifyActive())
   }finally{await rm(dir,{recursive:true,force:true})}
 })
+
+test('shiqi.git v0.2.0 implements ZCode & InkNexus 6 pillars: AI draft, Split diff, branch compare, undo commit, thorough discard, Switch Assist, worktree lock/dirty, commit-file diff, and live fs.watch',async()=>{
+  // 1. Pure parsers: AI commit XML tags, fallback synthesizer, Split diff pairing & Switch Assist classifier
+  const aiParsed=parseAICommitDraft('<summary>feat(git): 支持双栏对比与切分支协助</summary>\n<body>\n- 新增双栏对比\n- 支持智能切分支\n</body>')
+  assert.equal(aiParsed.summary,'feat(git): 支持双栏对比与切分支协助')
+  assert.match(aiParsed.description,/新增双栏对比/)
+
+  const fallbackDraft=synthesizeFallbackCommitDraft([
+    {path:'plugins/git/git-service.mjs',code:'M',added:42,removed:8},
+    {path:'plugins/git/runtime-ui.mjs',code:'A',added:110,removed:0},
+  ])
+  assert.match(fallbackDraft.summary,/^feat\(git\):/)
+  assert.match(fallbackDraft.description,/plugins\/git\/git-service\.mjs/)
+
+  const splitPairs=buildSplitDiffRows([
+    {type:'ctx',oldNo:1,newNo:1,text:'const a = 1;'},
+    {type:'del',oldNo:2,newNo:null,text:'const b = 2;'},
+    {type:'add',oldNo:null,newNo:2,text:'const b = 20;'},
+    {type:'add',oldNo:null,newNo:3,text:'const c = 30;'},
+  ])
+  assert.equal(splitPairs.length,3)
+  assert.equal(splitPairs[1].left.type,'del')
+  assert.equal(splitPairs[1].right.type,'add')
+  assert.equal(splitPairs[2].left.type,'pad')
+  assert.equal(splitPairs[2].right.type,'add')
+
+  const classified=classifyBranchSwitchFailure(
+    'error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/index.js\nPlease commit your changes or stash them before you switch branches.\nAborting',
+    'main',
+    'feat/demo',
+  )
+  assert.equal(classified?.code,'tracked-changes-would-be-overwritten')
+  assert.deepEqual(classified?.conflictPaths,['src/index.js'])
+  assert.equal(classified?.canStashAndSwitch,true)
+
+  // 2. Real Git repository end-to-end verification across all 6 pillars
+  await mkdir(managedTmp,{recursive:true})
+  const baseDir=await mkdtemp(join(managedTmp,'git020-pillars-'))
+  const repoDir=join(baseDir,'repo')
+  let wtPath=''
+  try{
+    const svc=new GitRepositoryService({ceilingDir:managedTmp})
+    await svc.initRepo(repoDir)
+
+    // Identity check & setup
+    await svc.setIdentity(repoDir,{name:'17OS Author',email:'author@17os.local'})
+    const idSnap=await svc.inspectRepo(repoDir)
+    assert.equal(idSnap.identity.configured,true)
+    assert.equal(idSnap.identity.name,'17OS Author')
+
+    // Monorepo sub-workspace inspection + includeUnstaged commit with summary & body
+    await mkdir(join(repoDir,'packages','app'),{recursive:true})
+    await writeFile(join(repoDir,'packages','app','main.js'),'const v = 1;\n','utf8')
+    await writeFile(join(repoDir,'README.md'),'# Demo\n','utf8')
+    const subSnap=await svc.inspectRepo(join(repoDir,'packages','app'))
+    assert.equal(subSnap.workspaceSubpath,'packages/app')
+    assert.equal(subSnap.status.worktree.find(e=>e.path==='packages/app/main.js')?.inSubpath,true)
+    assert.equal(subSnap.status.worktree.find(e=>e.path==='README.md')?.inSubpath,false)
+    assert.ok(subSnap.status.worktree.find(e=>e.path==='README.md')?.added>=1)
+
+    const c1=await svc.commit(repoDir,{
+      summary:'feat(init): initial project files',
+      description:'- add app entry\n- add readme',
+      includeUnstaged:true,
+    })
+    assert.equal(c1.repo.status.isClean,true)
+    assert.equal(c1.repo.canUndoLastCommit,false,'root commit cannot reset HEAD~1')
+    const mainBranch=c1.repo.currentBranch
+
+    // Feature branch + Branch Comparison against base + Historical per-file commit diff + Undo Last Commit
+    const coFeat=await svc.checkoutBranch(repoDir,{name:'feat/v2',create:true})
+    assert.equal(coFeat.ok,true)
+    await writeFile(join(repoDir,'packages','app','main.js'),'const v = 2;\nexport default v;\n','utf8')
+    const c2=await svc.commit(repoDir,{summary:'feat(app): bump v to 2',includeUnstaged:true})
+    assert.equal(c2.repo.canUndoLastCommit,true)
+
+    const brCmp=await svc.getBranchComparison(repoDir,{baseRef:mainBranch,workspaceSubpath:'packages/app'})
+    assert.equal(brCmp.baseRef,mainBranch)
+    assert.equal(brCmp.entries.length,1)
+    assert.equal(brCmp.entries[0].path,'packages/app/main.js')
+    assert.equal(brCmp.entries[0].added,2)
+    assert.equal(brCmp.entries[0].removed,1)
+
+    const graphPage1=await svc.getCommitGraph(repoDir,{limit:1,skip:0,workspaceSubpath:'packages/app'})
+    assert.equal(graphPage1.commits.length,1)
+    assert.equal(graphPage1.hasMore,true)
+    assert.equal(graphPage1.commits[0].touchesSubpath,true)
+    const graphPage2=await svc.getCommitGraph(repoDir,{limit:1,skip:1})
+    assert.equal(graphPage2.commits.length,1)
+    assert.equal(graphPage2.hasMore,false)
+
+    const commitFileDiff=await svc.getFileDiff(repoDir,{
+      path:'packages/app/main.js',
+      scope:'commit',
+      commitHash:graphPage1.commits[0].hash,
+    })
+    assert.equal(commitFileDiff.empty,false)
+    assert.ok(commitFileDiff.hunks[0].splitRows.length>=2)
+
+    // Undo Last Commit (`reset --soft HEAD~1`) keeps file staged!
+    const afterUndo=await svc.undoLastCommit(repoDir)
+    assert.equal(afterUndo.status.staged.length,1)
+    assert.equal(afterUndo.status.staged[0].path,'packages/app/main.js')
+    await svc.commit(repoDir,{summary:'feat(app): recommit v2'})
+
+    // Dirty worktree Switch Assist -> 1-click stashAndCheckout!
+    await writeFile(join(repoDir,'packages','app','main.js'),'const v = 999; // dirty conflict\n','utf8')
+    const blockedSwitch=await svc.checkoutBranch(repoDir,{name:mainBranch})
+    assert.equal(blockedSwitch.ok,false)
+    assert.equal(blockedSwitch.switchAssist?.code,'tracked-changes-would-be-overwritten')
+    assert.equal(blockedSwitch.switchAssist?.canStashAndSwitch,true)
+
+    const assistedSwitch=await svc.stashAndCheckout(repoDir,{name:mainBranch})
+    assert.equal(assistedSwitch.ok,true)
+    assert.equal(assistedSwitch.currentBranch,mainBranch)
+
+    // Thorough discard of staged-added (`A`) and renamed (`R`) files
+    await writeFile(join(repoDir,'temp-added.txt'),'staged new\n','utf8')
+    await svc.stageFiles(repoDir,['temp-added.txt'])
+    const withStagedAdd=await svc.inspectRepo(repoDir)
+    const addedItem=withStagedAdd.status.staged.find(e=>e.path==='temp-added.txt')
+    assert.ok(addedItem)
+    const afterDiscardAdd=await svc.discardFiles(repoDir,[addedItem])
+    assert.equal(afterDiscardAdd.status.isClean,true)
+
+    // Parallel Worktree dirty indicator & branch occupation lock (`occupiedByWorktree`)
+    const wtCreated=await svc.createWorktree(repoDir,{branch:'agent/parallel-wt'})
+    wtPath=wtCreated.worktreePath
+    await writeFile(join(wtPath,'README.md'),'# Dirty in parallel worktree\n','utf8')
+    const brAndWt=await svc.listBranchesAndWorktrees(repoDir)
+    const lockedBranch=brAndWt.localBranches.find(b=>b.name==='agent/parallel-wt')
+    assert.ok(lockedBranch?.occupiedByWorktree,'branch checked out in linked worktree must report occupiedByWorktree')
+    const linkedWt=brAndWt.worktrees.find(w=>w.branch==='agent/parallel-wt')
+    assert.equal(linkedWt?.dirty,true)
+    assert.ok((linkedWt?.dirtyCount||0)>=1)
+
+    await svc.removeWorktree(repoDir,{worktreePath:wtPath})
+    wtPath=''
+    await svc.deleteBranch(repoDir,{name:'agent/parallel-wt',force:true})
+  }finally{
+    if(wtPath)await rm(wtPath,{recursive:true,force:true}).catch(()=>{})
+    await rm(baseDir,{recursive:true,force:true}).catch(()=>{})
+  }
+})
+
+test('shiqi.env.python@0.1.0 filters WindowsApps stub, verifies SHA-256 locked uv + CPython 3.12, runs isolated uv tool install, and aligns diagnostics resident process accounting',async()=>{
+  assert.equal(parsePythonVersion('Python 3.12.4'),'3.12.4')
+  assert.equal(parseUvVersion('uv 0.13.15 (a1b2c3 2026-11-01)'),'0.13.15')
+  assert.equal(meetsMinimumPython('3.12.4'),true)
+  assert.equal(meetsMinimumPython('3.10.0'),true)
+  assert.equal(meetsMinimumPython('3.9.18'),false)
+  assert.equal(
+    isStubPythonBinary('C:\\Users\\demo\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe','win32'),
+    true,
+  )
+  assert.equal(isStubPythonBinary('E:\\Program\\anaconda3\\python.exe','win32'),false)
+
+  const sanitized=sanitizePythonExecutionEnv({
+    PYTHONHOME:'C:\\polluted',
+    PYTHONPATH:'C:\\polluted-lib',
+    VIRTUAL_ENV:'C:\\venv',
+    CONDA_PREFIX:'E:\\conda',
+    HTTPS_PROXY:'not-a-valid-url',
+    HTTP_PROXY:'http://127.0.0.1:7890',
+    ELECTRON_RUN_AS_NODE:'1',
+  })
+  assert.equal(sanitized.PYTHONHOME,undefined)
+  assert.equal(sanitized.PYTHONPATH,undefined)
+  assert.equal(sanitized.VIRTUAL_ENV,undefined)
+  assert.equal(sanitized.HTTPS_PROXY,undefined)
+  assert.equal(sanitized.HTTP_PROXY,'http://127.0.0.1:7890')
+  assert.equal(sanitized.PYTHONUTF8,'1')
+
+  // Verify all 6 desktop targets have locked SHA-256 digests
+  for(const [plat,arch] of [['win32','x64'],['win32','arm64'],['darwin','arm64'],['darwin','x64'],['linux','x64'],['linux','arm64']]){
+    const spec=resolvePortableUvArchiveSpec({platform:plat,arch})
+    assert.match(LOCKED_PORTABLE_UV_SHA256[spec.fileName]||'',/^[0-9a-f]{64}$/)
+  }
+
+  // Verify unified diagnostics vs shiqi.resources@0.1.2 resident process accounting (excluding one-shot windows-sampler)
+  const rawSnap={
+    schema:'s17.resources.snapshot/1',
+    processes:[
+      {pid:100,ppid:1,name:'electron.exe',role:'host',workingSetBytes:120*1024*1024,privateCommitBytes:90*1024*1024,privateWorkingSetBytes:60*1024*1024,cpuPercent:1.2},
+      {pid:101,ppid:100,name:'electron.exe',role:'renderer',workingSetBytes:150*1024*1024,privateCommitBytes:110*1024*1024,privateWorkingSetBytes:80*1024*1024,cpuPercent:0.8},
+      {pid:102,ppid:100,name:'electron.exe',role:'plugin',pluginId:'shiqi.resources',workingSetBytes:40*1024*1024,privateCommitBytes:30*1024*1024,privateWorkingSetBytes:20*1024*1024,cpuPercent:0.3},
+      {pid:103,ppid:102,name:'windows-sampler.exe',role:'sampler',pluginId:'shiqi.resources',workingSetBytes:12*1024*1024,privateCommitBytes:8*1024*1024,privateWorkingSetBytes:5*1024*1024,cpuPercent:null},
+    ],
+  }
+  const residentSummary=computeResidentSnapshotSummary(rawSnap)
+  const hostDiagSummary=summarizeProcessRows(rawSnap.processes)
+  const uiClassified=classifyProcessRows(rawSnap,{excludeTransientSampler:true})
+  const rawClassified=classifyProcessRows(rawSnap)
+  assert.equal(rawClassified.length,4,'raw s17.resources.snapshot/1 classification keeps all 4 rows for schema compatibility')
+  assert.equal(uiClassified.length,3,'transient windows-sampler helper excluded from displayed resident list')
+  assert.equal(residentSummary.totalCount,3)
+  assert.equal(hostDiagSummary.processes,residentSummary.totalCount,'Host diagnostics and shiqi.resources must agree on resident process count')
+  assert.equal(hostDiagSummary.workingSetBytes,residentSummary.totals.workingSetBytes.value,'Host diagnostics and shiqi.resources must agree on workingSetBytes')
+  assert.equal(hostDiagSummary.privateBytes,residentSummary.totals.privateCommitBytes.value,'Host diagnostics and shiqi.resources must agree on privateBytes')
+
+  await mkdir(managedTmp,{recursive:true})
+  const dir=await mkdtemp(join(managedTmp,'env-python-suite-'))
+  try{
+    // Build & verify signed shiqi.env.python@0.1.0 package targeting `cat:runtime`
+    const {privateKeyPem,signingKey}=makeTestKeyPair()
+    const pyPkg=await buildEnvPythonPluginPackage({
+      outDir:join(dir,'pkg'),
+      workRoot:dir,
+      privateKeyPem,
+      signingKey,
+      version:'0.1.0',
+    })
+    assert.equal(verifySignedStatement(pyPkg.signed,signingKey).ok,true)
+    assert.equal(pyPkg.envelope.manifest.package.packageId,ENV_PYTHON_PACKAGE)
+    const placementEntry=pyPkg.envelope.entries.find(e=>e.path==='host-settings-placement.v1.json')
+    const placementDoc=JSON.parse(placementEntry.data.toString('utf8'))
+    assert.equal(placementDoc.placements?.[0]?.target,'cat:runtime')
+    const admitted=assertAuthorCompatibility({
+      envelope:pyPkg.envelope,
+      packageId:ENV_PYTHON_PACKAGE,
+      requestedPermissions:pyPkg.envelope.manifest.package.requestedPermissions,
+    })
+    assert.ok(admitted.length>=2)
+
+    const uvSpec=resolvePortableUvArchiveSpec({platform:'win32',arch:'x64'})
+    const fakeArchiveBytes=Buffer.from('MOCK_UV_PORTABLE_ZIP','utf8')
+    const validSha=createHash('sha256').update(fakeArchiveBytes).digest('hex')
+
+    // 1. Tampered SHA-256 must fail closed
+    const badMgr=await PythonToolchainManager.open({
+      dataDir:join(dir,'py-bad'),
+      platform:'win32',
+      arch:'x64',
+      env:{PATH:''},
+      portableDigests:{[uvSpec.fileName]:validSha},
+      probeExec:async()=>'Python 3.12.9',
+      fetcher:async()=>new Response(Buffer.from('TAMPERED','utf8'),{status:200}),
+    })
+    await assert.rejects(()=>badMgr.installPortable(),err=>err?.code==='sha256_mismatch')
+
+    // 2. Valid SHA-256 portable uv + CPython 3.12 + isolated uv tool install + tasks.v1 cancel grant
+    const uvInvocations=[]
+    const goodMgr=await PythonToolchainManager.open({
+      dataDir:join(dir,'py-good'),
+      platform:'win32',
+      arch:'x64',
+      env:{PATH:'C:\\Users\\demo\\AppData\\Local\\Microsoft\\WindowsApps'},
+      portableDigests:{[uvSpec.fileName]:validSha},
+      probeExec:async(binPath,args)=>{
+        if(args?.[0]==='tool'){
+          uvInvocations.push({binPath,args})
+          return 'Installed kimi-cli'
+        }
+        if(String(binPath).toLowerCase().includes('uv'))return 'uv 0.13.15'
+        return 'Python 3.12.9'
+      },
+      fetcher:async()=>new Response(fakeArchiveBytes,{status:200,headers:{'content-length':String(fakeArchiveBytes.length)}}),
+      extractor:async(_archivePath,destDir)=>{
+        await mkdir(destDir,{recursive:true})
+        await writeFile(join(destDir,'uv.exe'),'mock-uv','utf8')
+        await writeFile(join(destDir,'uvx.exe'),'mock-uvx','utf8')
+      },
+    })
+    const installed=await goodMgr.installPortable({installPython:true})
+    assert.equal(installed.ready,true)
+    assert.equal(installed.portable.uvInstalled,true)
+    assert.equal(installed.portable.pythonInstalled,true)
+    assert.equal(installed.activeIndexUrl,'https://pypi.tuna.tsinghua.edu.cn/simple')
+
+    const toolRes=await goodMgr.runUvTool({action:'install',pkg:'kimi-cli',pythonVersion:'3.12'})
+    assert.equal(toolRes.ok,true)
+    assert.equal(uvInvocations.length,1)
+    assert.ok(uvInvocations[0].args.includes('kimi-cli'))
+    assert.ok(uvInvocations[0].args.includes('https://pypi.tuna.tsinghua.edu.cn/simple'))
+
+    const tasksAfter=goodMgr.listTasks()
+    assert.equal(tasksAfter.items[0]?.state,'completed')
+  }finally{
+    await rm(dir,{recursive:true,force:true})
+  }
+})
+
+

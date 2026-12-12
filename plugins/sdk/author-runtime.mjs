@@ -33,7 +33,6 @@ export function isSupportedRuntimeCapability(capability){
   const match=typeof capability==='string'?CAPABILITY_RE.exec(capability):null
   if(!match)return false
   const [,family,point]=match
-  if(family==='provider'&&point==='market')return false
   return Boolean(Object.hasOwn(CONTRIBUTION_RULES,family)&&Object.hasOwn(CONTRIBUTION_RULES[family],point))
 }
 

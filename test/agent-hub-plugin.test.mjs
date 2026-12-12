@@ -3,7 +3,7 @@ import {generateKeyPairSync,sign} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {chmod,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
 import {PassThrough} from 'node:stream'
-import {join,resolve} from 'node:path'
+import {delimiter,join,resolve} from 'node:path'
 import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {CommunityArchives} from '../host/community-archives.mjs'
@@ -31,6 +31,7 @@ import {CONVERSATION_PACKAGE} from '../plugins/conversation/contracts.mjs'
 import {buildConversationPluginPackage} from '../plugins/conversation/package.mjs'
 import {buildEnvGitPluginPackage} from '../plugins/env-git/package.mjs'
 import {buildEnvNodePluginPackage} from '../plugins/env-node/package.mjs'
+import {buildEnvPythonPluginPackage} from '../plugins/env-python/package.mjs'
 import {sha256,verifySignedStatement} from '../plugins/sdk/sign.mjs'
 
 const root=resolve(fileURLToPath(new URL('../',import.meta.url)))
@@ -46,13 +47,13 @@ function makeTestKeyPair(){
   }
 }
 
-test('shiqi.agent-hub enforces 23 Orca+s17 catalog specs, zero cross-plugin imports, zero hardcoded colors, paired :hover, and zero scattered CJK',async()=>{
-  assert.equal(PRECONFIGURED_AGENT_SPECS.length,23)
+test('shiqi.agent-hub enforces 25 Orca+s17 catalog specs, zero cross-plugin imports, zero hardcoded colors, paired :hover, and zero scattered CJK',async()=>{
+  assert.equal(PRECONFIGURED_AGENT_SPECS.length,25)
   const keys=PRECONFIGURED_AGENT_SPECS.map(s=>s.key)
   for(const mustHave of [
     's17','claude-code','codex','gemini','qwen-code','deepseek-harness',
     'opencode','pi','kimi','antigravity','cursor-cli','copilot','goose',
-    'grok','codebuddy','trae','zcode','qoder','hermes','kilocode','aider','cline','openclaw',
+    'grok','codebuddy','trae','zcode','qoder','hermes','kilocode','aider','cline','openclaw','iflow','windsurf',
   ]){
     assert.ok(keys.includes(mustHave),`expected preconfigured agent key: ${mustHave}`)
   }
@@ -82,7 +83,7 @@ test('shiqi.agent-hub enforces 23 Orca+s17 catalog specs, zero cross-plugin impo
   for(const file of ['index.mjs','manager.mjs','worker.mjs','runtime-ui.mjs','package.mjs']){
     const src=await readFile(join(root,'plugins','agent-hub',file),'utf8')
     assert.equal(
-      /\.\.\/(?:conversation|sessions|context|usage|trace|env-node|env-git|git|marketplace)\//.test(src),
+      /\.\.\/(?:conversation|sessions|context|usage|trace|env-node|env-git|env-python|git|marketplace|resources)\//.test(src),
       false,
       `plugins/agent-hub/${file} must have zero cross-plugin internal imports`,
     )
@@ -687,4 +688,342 @@ test('agent-hub terminal login invokes the detected executable and keeps its log
     assert.equal(calls[0].executable,codex)
     assert.deepEqual(calls[0].args,['login'])
   })
+})
+
+test('0.1.3 rejects non-version output and selects the next verified CLI without overriding an explicit path',async()=>{
+  await withHubFixture(async({open,codex,dir})=>{
+    const backup=join(dir,'fallback')
+    await mkdir(backup)
+    const valid=join(backup,'codex.exe')
+    await writeFile(valid,'fixture')
+    const probes=[]
+    const hub=await open({
+      env:{PATH:[join(dir,'bin'),backup].join(delimiter),HOME:dir,USERPROFILE:dir},
+      probeExec:async path=>{
+        probes.push(path)
+        return path===valid?'codex-cli 0.81.0':'Authentication required'
+      },
+    })
+    const detected=await hub.detect()
+    assert.equal(detected.agents.find(a=>a.key==='codex').executablePath,valid)
+    assert.equal(detected.agents.find(a=>a.key==='claude-code').readyInChat,false)
+    probes.length=0
+    assert.equal((await hub.verifyAgent({key:'codex'})).version,'0.81.0')
+    assert.equal(probes.filter(path=>path===valid).length,1)
+    const configured=await hub.configureAgent({key:'codex',patch:{customCommand:codex}})
+    const pinned=configured.agents.find(a=>a.key==='codex')
+    assert.equal(pinned.executablePath,codex)
+    assert.equal(pinned.verified,false)
+  })
+})
+
+test('0.1.3 verifies managed install and removal even with a different active CLI path',async()=>{
+  await withHubFixture(async({open,codex,dir})=>{
+    const managed=join(dir,'managed')
+    await mkdir(managed)
+    const installed=join(managed,'codex.cmd')
+    let allowRemoval=false
+    const hub=await open({envBridge:{
+      describeNode:async()=>({globalBinDir:managed,ready:true}),
+      runNpm:async({args})=>{
+        if(args[0]==='install')await writeFile(installed,'fixture')
+        else if(allowRemoval)await rm(installed)
+        return {ok:true}
+      },
+    }})
+    await hub.configureAgent({key:'codex',patch:{customCommand:codex}})
+    const after=await hub.installManagedAgent({key:'codex'})
+    assert.equal(after.agents.find(a=>a.key==='codex').executablePath,codex)
+    await assert.rejects(hub.uninstallManagedAgent({key:'codex'}))
+    allowRemoval=true
+    assert.equal((await hub.uninstallManagedAgent({key:'codex'})).agents.find(a=>a.key==='codex').executablePath,codex)
+  })
+})
+
+test('0.1.3 binds native resume to the effective directory and restores parallel task writes',async()=>{
+  await withHubFixture(async({open,dir})=>{
+    const workA=join(dir,'work-a')
+    const workB=join(dir,'work-b')
+    await Promise.all([mkdir(workA),mkdir(workB),mkdir(join(dir,'hub'))])
+    const legacy=join(dir,'hub','native-sessions-v1.json')
+    const legacyBytes=JSON.stringify({'same::codex':'unscoped-old-session'})
+    await writeFile(legacy,legacyBytes)
+    const commands=[]
+    let next=0
+    const spawnFn=(_bin,args,options)=>{
+      const id='native-'+(++next)
+      commands.push({args,dir:options.cwd,id})
+      const child=new EventEmitter()
+      child.stdout=new PassThrough()
+      child.stderr=new PassThrough()
+      setImmediate(()=>{
+        child.stdout.write(JSON.stringify({type:'thread.started',thread_id:id})+'\n')
+        child.stdout.write(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'ok'}})+'\n')
+        child.emit('close',0,null)
+      })
+      return child
+    }
+    const input=(taskId,cwd)=>({taskId,agentId:'agent.codex',command:{text:'fixture',cwd}})
+    const hub=await open({spawnFn})
+    assert.equal((await hub.runTurn(input('same',workA))).state,'succeeded')
+    assert.equal(commands[0].args.includes('unscoped-old-session'),false)
+    assert.equal((await hub.runTurn(input('same',workB))).state,'succeeded')
+    assert.equal(commands[1].args.includes('resume'),false)
+    assert.equal((await hub.runTurn(input('same',workA))).state,'succeeded')
+    assert.ok(commands[2].args.includes(commands[0].id))
+
+    const parallel=await Promise.all([hub.runTurn(input('parallel-a',workA)),hub.runTurn(input('parallel-b',workB))])
+    assert.deepEqual(parallel.map(r=>r.state),['succeeded','succeeded'])
+    const firstIds=new Map(commands.slice(-2).map(command=>[command.dir,command.id]))
+    const reopened=await open({spawnFn})
+    for(const [task,cwd] of [['parallel-a',workA],['parallel-b',workB]]){
+      assert.equal((await reopened.runTurn(input(task,cwd))).state,'succeeded')
+      assert.ok(commands.at(-1).args.includes(firstIds.get(cwd)))
+    }
+    assert.equal(await readFile(legacy,'utf8'),legacyBytes)
+  })
+})
+
+test('0.1.4 detects non-system-drive IDEs & ~/.gemini/bin/agy, supports 1-click uv install (Kimi/Aider), and auto-installs missing env plugins via provider:market',async()=>{
+  await mkdir(managedTmp,{recursive:true})
+  const dir=await mkdtemp(join(managedTmp,'agent-hub-014-'))
+  let runtime=null
+  try{
+    // 1. IDE companion + ~/.gemini/bin/agy.exe + uv tool (kimi / aider) 1-click install & uninstall
+    const fakeHome=join(dir,'home')
+    const geminiBin=join(fakeHome,'.gemini','bin')
+    const fakeIdes=join(dir,'ides')
+    const uvBin=join(dir,'uv-bin')
+    await Promise.all([
+      mkdir(geminiBin,{recursive:true}),
+      mkdir(join(fakeIdes,'Trae','bin'),{recursive:true}),
+      mkdir(join(fakeIdes,'ZCode'),{recursive:true}),
+      mkdir(join(fakeIdes,'Qoder','bin'),{recursive:true}),
+      mkdir(join(fakeIdes,'Cursor','resources','app','bin'),{recursive:true}),
+      mkdir(join(fakeIdes,'CodeBuddy','bin'),{recursive:true}),
+      mkdir(join(fakeIdes,'Windsurf','bin'),{recursive:true}),
+      mkdir(uvBin,{recursive:true}),
+    ])
+    await Promise.all([
+      writeFile(join(geminiBin,'agy.exe'),'agy-stub'),
+      writeFile(join(fakeIdes,'Trae','bin','trae.cmd'),'trae-launcher'),
+      writeFile(join(fakeIdes,'ZCode','ZCode.exe'),'zcode-exe'),
+      writeFile(join(fakeIdes,'Qoder','bin','qoder.cmd'),'qoder-launcher'),
+      writeFile(join(fakeIdes,'Cursor','resources','app','bin','cursor.cmd'),'cursor-launcher'),
+      writeFile(join(fakeIdes,'CodeBuddy','bin','buddy.cmd'),'buddy-launcher'),
+      writeFile(join(fakeIdes,'Windsurf','bin','windsurf.cmd'),'windsurf-launcher'),
+    ])
+
+    const uvCalls=[]
+    let marketInstalls=[]
+    const mgr=await AgentHubManager.open({
+      dataDir:join(dir,'hub-data'),
+      platform:'win32',
+      arch:'x64',
+      env:{
+        PATH:'',
+        HOME:fakeHome,
+        USERPROFILE:fakeHome,
+        S17_IDE_DISCOVERY_JSON:JSON.stringify({
+          installedApps:[
+            {name:'Trae',installDir:join(fakeIdes,'Trae'),version:'3.5.91'},
+            {name:'ZCode',installDir:join(fakeIdes,'ZCode'),version:'3.19.0'},
+            {name:'Qoder',installDir:join(fakeIdes,'Qoder'),version:'1.106.3'},
+            {name:'Cursor',installDir:join(fakeIdes,'Cursor'),version:'3.19.7'},
+            {name:'CodeBuddy',installDir:join(fakeIdes,'CodeBuddy'),version:'1.106.1'},
+            {name:'Windsurf',installDir:join(fakeIdes,'Windsurf'),version:'1.12.2'},
+          ],
+          extraBinDirs:[],
+        }),
+      },
+      probeExec:async targetPath=>{
+        if(String(targetPath).toLowerCase().endsWith('agy.exe'))return '1.5.13'
+        if(String(targetPath).toLowerCase().includes('kimi'))return 'kimi 0.68.0'
+        if(String(targetPath).toLowerCase().includes('aider'))return 'aider 0.86.1'
+        return '1.0.0'
+      },
+      envBridge:{
+        pythonReadyNow:false,
+        async ensureEnvPlugin(pkgId){
+          marketInstalls.push(pkgId)
+          if(pkgId==='shiqi.env.python')this.pythonReadyNow=true
+          return {ok:true,packageId:pkgId}
+        },
+        async describePython(){
+          if(!this.pythonReadyNow)return null
+          return {
+            ready:true,
+            pythonVersion:'3.12.9',
+            uvVersion:'0.13.15',
+            activeSource:'portable',
+            toolBinDir:uvBin,
+            shimsDir:uvBin,
+            binDir:uvBin,
+          }
+        },
+        async runUvTool({action,pkg}){
+          uvCalls.push({action,pkg})
+          const binName=pkg==='kimi-cli'?'kimi.exe':'aider.exe'
+          if(action==='install')await writeFile(join(uvBin,binName),'uv-tool-bin')
+          else await rm(join(uvBin,binName),{force:true})
+          return {ok:true,toolBinDir:uvBin}
+        },
+      },
+    })
+
+    const snap1=await mgr.detect()
+    const agy=snap1.agents.find(a=>a.key==='antigravity')
+    assert.equal(agy.installed,true)
+    assert.equal(agy.readyInChat,true,'~/.gemini/bin/agy.exe must be detected as a ready chat CLI')
+    assert.equal(agy.version,'1.5.13')
+
+    for(const [ideKey,expectedVer] of [
+      ['trae','3.5.91'],
+      ['zcode','3.19.0'],
+      ['qoder','1.106.3'],
+      ['cursor-cli','3.19.7'],
+      ['codebuddy','1.106.1'],
+      ['windsurf','1.12.2'],
+    ]){
+      const item=snap1.agents.find(a=>a.key===ideKey)
+      assert.equal(item.installed,true,`${ideKey} desktop IDE must be detected as installed`)
+      assert.equal(item.ideDetected,true,`${ideKey} must mark ideDetected=true`)
+      assert.equal(item.source,'ide',`${ideKey} must use source="ide"`)
+      assert.equal(item.readyInChat,false,`${ideKey} GUI launcher must not falsely project into headless chat`)
+      assert.equal(item.version,expectedVer)
+    }
+
+    // Clicking 1-click install on Kimi when shiqi.env.python is missing MUST auto-install shiqi.env.python first!
+    assert.equal(snap1.envStatus.pythonConnected,false)
+    const afterKimi=await mgr.installManagedAgent({key:'kimi'})
+    assert.deepEqual(marketInstalls,['shiqi.env.python'],'must auto-install shiqi.env.python from market before uv tool install')
+    assert.equal(uvCalls.length,1)
+    assert.deepEqual(uvCalls[0],{action:'install',pkg:'kimi-cli'})
+    const kimiItem=afterKimi.agents.find(a=>a.key==='kimi')
+    assert.equal(kimiItem.readyInChat,true)
+    assert.equal(kimiItem.source,'managed')
+
+    const afterKimiUninstall=await mgr.uninstallManagedAgent({key:'kimi'})
+    assert.equal(afterKimiUninstall.agents.find(a=>a.key==='kimi').installed,false)
+
+    // 2. Full PluginRuntime + hostSystemProviders (`provider:market`) auto-installs missing env plugin over live stdio RPC
+    const {privateKeyPem,signingKey}=makeTestKeyPair()
+    const pkgOut=join(dir,'pkgs')
+    const [pyPkg,hubPkg]=await Promise.all([
+      buildEnvPythonPluginPackage({outDir:join(pkgOut,'py'),workRoot:dir,privateKeyPem,signingKey,version:'0.1.0'}),
+      buildAgentHubPluginPackage({outDir:join(pkgOut,'hub'),workRoot:dir,privateKeyPem,signingKey,version:'0.1.4'}),
+    ])
+    const catalogRootKey=generateKeyPairSync('ed25519')
+    const catalogPublisher='fixture/official-releases'
+    const catalogUrl='https://raw.githubusercontent.com/fixture/official-releases/main/catalog.json'
+    const downloadBase='https://github.com/fixture/official-releases/releases/download/runtime-v1/'
+    const officialSource={
+      catalogUrl,
+      trustedPublishers:[catalogPublisher],
+      catalogKeys:{
+        root1:catalogRootKey.publicKey.export({format:'der',type:'spki'}).subarray(12).toString('base64'),
+      },
+    }
+    const catalogRows=[]
+    const assetsByUrl=new Map()
+    for(const pkg of [pyPkg,hubPkg]){
+      const packageId=pkg.envelope.manifest.package.packageId
+      const version=pkg.envelope.manifest.package.version
+      const sigBytes=await readFile(pkg.outputs.signature)
+      catalogRows.push({
+        kind:'author',
+        packageId,
+        version,
+        publisher:catalogPublisher,
+        authorPublisher:'shiqi',
+        signingKey,
+        source:downloadBase,
+        archiveBytes:pkg.archiveBytes,
+        signatureBytes:sigBytes.length,
+        packageSha256:sha256(pkg.envelope.archive),
+        signatureSha256:sha256(sigBytes),
+      })
+      assetsByUrl.set(`${downloadBase}${packageId}-${version}.s17plugin`,pkg.envelope.archive)
+      assetsByUrl.set(`${downloadBase}${packageId}-${version}.s17plugin.sig.json`,sigBytes)
+    }
+    const catalogPayload=Buffer.from(JSON.stringify({
+      schema:2,
+      sequence:1,
+      issuedAt:'2026-12-10T00:00:00Z',
+      expiresAt:'2026-12-15T00:00:00Z',
+      releases:catalogRows,
+    }))
+    assetsByUrl.set(catalogUrl,Buffer.from(JSON.stringify({
+      schema:2,
+      keyId:'root1',
+      payload:catalogPayload.toString('base64url'),
+      signature:sign(null,catalogPayload,catalogRootKey.privateKey).toString('base64url'),
+    })))
+    const market=new Marketplace({
+      store:new ControlStore(join(dir,'control')),
+      source:officialSource,
+      archives:new CommunityArchives(join(dir,'archives')),
+      now:()=>Date.parse('2026-12-12T00:00:00Z'),
+      fetcher:async url=>{
+        const bytes=assetsByUrl.get(String(url))
+        return bytes?new Response(bytes,{status:200}):new Response(null,{status:404})
+      },
+    })
+    await market.catalog(()=>true)
+
+    // Install ONLY shiqi.agent-hub@0.1.4 initially (shiqi.env.python is NOT installed yet!)
+    const hubPlan=await market.prepare('install','shiqi.agent-hub@0.1.4')
+    await market.commit(hubPlan.id,()=>true)
+
+    runtime=new PluginRuntime({
+      openMarketplace:async()=>market,
+      cacheRoot:join(dir,'cache'),
+      dataRoot:join(dir,'plugin-data'),
+      loadShellAssets:async()=>({
+        guestBytes:Buffer.from('// guest\n'),
+        cssBytes:Buffer.from(':root{--paper:#faf9f5;--ink:#1b1a18}\n'),
+      }),
+      systemProviders:{
+        handles(pkgId,cap){
+          return cap==='provider:market'&&pkgId==='shiqi.marketplace'
+        },
+        async list(capability){
+          if(capability==='provider:market'){
+            return [{
+              packageId:'shiqi.marketplace',
+              contributionId:'marketplace.bus',
+              capability:'provider:market',
+              version:'0.2.5',
+              methods:['market.install','market.status','market.catalog'],
+            }]
+          }
+          return []
+        },
+        async call({capability,packageId,method,params}){
+          assert.equal(capability,'provider:market')
+          assert.equal(packageId,'shiqi.marketplace')
+          assert.equal(method,'market.install')
+          const cat=await market.catalog(()=>true)
+          const best=cat.pluginReleases.find(r=>r.packageId===params.packageId)
+          const plan=await market.prepare('install',best.id)
+          await market.commit(plan.id,()=>true)
+          await runtime.syncWithMarketplace()
+          return {ok:true,packageId:params.packageId,version:best.version}
+        },
+      },
+    })
+
+    const lease=await runtime.openViewLease(AGENT_HUB_PACKAGE,'agent-hub.settings')
+    const beforeEnsure=await runtime.handleFrameCall(lease.token,'callSelf',{method:'hub.describe',params:{}})
+    assert.equal(beforeEnsure.envStatus.pythonConnected,false)
+
+    const afterEnsure=await runtime.handleFrameCall(lease.token,'callSelf',{
+      method:'hub.ensureEnvPlugin',
+      params:{packageId:'shiqi.env.python'},
+    })
+    assert.equal(afterEnsure.envStatus.pythonConnected,true,'shiqi.agent-hub worker must auto-install and hot-connect shiqi.env.python via provider:market')
+  }finally{
+    await runtime?.closeAll?.()
+    await rm(dir,{recursive:true,force:true})
+  }
 })

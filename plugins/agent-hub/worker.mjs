@@ -23,7 +23,8 @@ function callHost(action,payload={},timeoutMs=118_000){
 }
 
 let runnerDiscovery
-async function findRunnerProvider(requiredMethod){
+async function findRunnerProvider(requiredMethod,{forceRefresh=false}={}){
+  if(forceRefresh)runnerDiscovery=null
   if(!runnerDiscovery){
     runnerDiscovery=callHost('listProviders',{capability:'service:runner'},8_000)
       .catch(()=>[]).finally(()=>{runnerDiscovery=null})
@@ -32,7 +33,26 @@ async function findRunnerProvider(requiredMethod){
   return Array.isArray(list)?list.find(p=>p?.packageId&&Array.isArray(p.methods)&&p.methods.includes(requiredMethod))||null:null
 }
 
+async function findMarketProvider(){
+  const list=await callHost('listProviders',{capability:'provider:market'},10_000).catch(()=>[])
+  return Array.isArray(list)
+    ?list.find(p=>p?.packageId&&Array.isArray(p.methods)&&p.methods.includes('market.install'))||null
+    :null
+}
+
 const envBridge={
+  async ensureEnvPlugin(targetPackageId){
+    const hit=await findMarketProvider()
+    if(!hit)throw Error('shiqi.marketplace unavailable')
+    const res=await callHost('callProvider',{
+      packageId:hit.packageId,
+      capability:'provider:market',
+      method:'market.install',
+      params:{packageId:targetPackageId},
+    },118_000)
+    runnerDiscovery=null
+    return res
+  },
   async describeNode(){
     const hit=await findRunnerProvider('node.describe')
     if(!hit)return null
@@ -44,12 +64,32 @@ const envBridge={
     },25_000)
   },
   async runNpm(params={}){
-    const hit=await findRunnerProvider('node.runNpm')
+    const hit=await findRunnerProvider('node.runNpm',{forceRefresh:true})
     if(!hit)throw Error('shiqi.env.node unavailable')
     return callHost('callProvider',{
       packageId:hit.packageId,
       capability:'service:runner',
       method:'node.runNpm',
+      params,
+    },118_000)
+  },
+  async describePython(){
+    const hit=await findRunnerProvider('python.describe')
+    if(!hit)return null
+    return callHost('callProvider',{
+      packageId:hit.packageId,
+      capability:'service:runner',
+      method:'python.describe',
+      params:{},
+    },25_000)
+  },
+  async runUvTool(params={}){
+    const hit=await findRunnerProvider('python.runUvTool',{forceRefresh:true})
+    if(!hit)throw Error('shiqi.env.python unavailable')
+    return callHost('callProvider',{
+      packageId:hit.packageId,
+      capability:'service:runner',
+      method:'python.runUvTool',
       params,
     },118_000)
   },
@@ -64,7 +104,7 @@ const envBridge={
     },25_000)
   },
   async ensureGit(){
-    const hit=await findRunnerProvider('gitenv.ensure')
+    const hit=await findRunnerProvider('gitenv.ensure',{forceRefresh:true})
     if(!hit)return null
     return callHost('callProvider',{
       packageId:hit.packageId,
@@ -118,7 +158,9 @@ async function dispatch(method,params={},caller){
     case 'hub.installAgent':
       return mgr.installManagedAgent(params||{})
     case 'hub.uninstallAgent':
-      return serialize(()=>mgr.uninstallManagedAgent(params||{}))
+      return mgr.uninstallManagedAgent(params||{})
+    case 'hub.ensureEnvPlugin':
+      return mgr.ensureEnvPlugin(params||{})
     case 'hub.verifyAgent':
       return mgr.verifyAgent(params||{})
     case 'hub.launchAuth':

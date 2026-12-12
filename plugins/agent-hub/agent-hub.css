@@ -181,8 +181,23 @@ html[data-host-surface="settings"][data-merged-peers]:not([data-merged-peers="1"
 }
 
 .ahub-pill.is-warn:hover {
-  background: var(--amber-bg);
+  background: var(--paper);
   color: var(--amber-ink);
+  border-color: var(--amber-ink);
+}
+
+.ahub-pill-btn {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.ahub-pill-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ahub-agent-card.is-ide {
+  border-color: color-mix(in srgb, var(--accent) 20%, var(--line-strong));
 }
 
 .ahub-toolbar {

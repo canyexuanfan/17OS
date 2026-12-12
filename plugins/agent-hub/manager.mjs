@@ -1,13 +1,17 @@
 import {execFile,spawn} from 'node:child_process'
-import {randomUUID} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {existsSync,readdirSync} from 'node:fs'
-import {mkdir,readFile,rename,stat,writeFile} from 'node:fs/promises'
+import {mkdir,readFile,realpath,rename,rm,stat,writeFile} from 'node:fs/promises'
 import {delimiter,dirname,isAbsolute,join,resolve} from 'node:path'
 import {promisify} from 'node:util'
 import {PERMISSION_POLICIES,PRECONFIGURED_AGENT_SPECS,agentHubText} from './index.mjs'
 
 const execFileAsync=promisify(execFile)
 const SAFE_AGENT_KEY=/^[a-z0-9][a-z0-9._-]{0,63}$/
+const MAX_VERSION_PROBES=4
+const MAX_NATIVE_SESSIONS=4096
+const NATIVE_SESSION_PROTOCOLS=new Set(['claude-stream-json','codex-json','opencode-json'])
+const SAFE_NATIVE_SESSION_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/
 
 function isPlainObject(v){
   return Boolean(v)&&typeof v==='object'&&!Array.isArray(v)
@@ -23,11 +27,15 @@ export function stripAnsi(raw){
 }
 
 export function parseVersionToken(raw){
-  const clean=stripAnsi(raw).trim()
-  const m=/(\d+\.\d+\.\d+(?:-[0-9A-Za-z._-]+)?)/.exec(clean)
-  if(m)return m[1]
-  const first=clean.split(/\r?\n/)[0]?.trim()||''
-  return first.slice(0,48)
+  for(const line of stripAnsi(raw).split('\n')){
+    const value=line.trim()
+    if(value.length>192)continue
+    const simple=/^v?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z._+-]+)?)(?:\s+\([^()]{1,72}\))?$/.exec(value)
+    if(simple)return simple[1]
+    const labeled=/^[a-z][a-z0-9_.-]*(?: [a-z][a-z0-9_.-]*){0,2}[: ]+v?(\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z._+-]+)?)(?:\s+\([^()]{1,72}\))?$/i.exec(value)
+    if(labeled)return labeled[1]
+  }
+  return ''
 }
 
 export function splitArgsString(raw){
@@ -348,10 +356,13 @@ export class AgentHubManager {
   #spawnFn
   #terminalLauncher
   #config=defaultHubConfig()
-  #nativeSessions={}
+  #nativeSessions=new Map()
+  #sessionWrites=Promise.resolve()
   #cachedScan=null
+  #osCatalogCache=null
   #scanInFlight
   #installingKeys=new Set()
+  #envInstallingPkgs=new Set()
   #npmBusy=false
   #activeRuns=new Map()
 
@@ -367,7 +378,7 @@ export class AgentHubManager {
   }){
     this.#dataDir=resolve(dataDir)
     this.#configPath=join(this.#dataDir,'agent-hub-v1.json')
-    this.#sessionsPath=join(this.#dataDir,'native-sessions-v1.json')
+    this.#sessionsPath=join(this.#dataDir,'native-sessions-scoped-v1.json')
     this.#platform=platform
     this.#arch=arch
     this.#env=env
@@ -400,7 +411,11 @@ export class AgentHubManager {
     }catch{}
     try{
       const rawSes=JSON.parse(await readFile(this.#sessionsPath,'utf8'))
-      if(isPlainObject(rawSes))this.#nativeSessions=rawSes
+      if(isPlainObject(rawSes)){
+        const rows=Object.entries(rawSes).filter(([key,id])=>
+          /^[a-f0-9]{64}$/.test(key)&&typeof id==='string'&&SAFE_NATIVE_SESSION_ID.test(id))
+        this.#nativeSessions=new Map(rows.slice(-MAX_NATIVE_SESSIONS))
+      }
     }catch{}
   }
 
@@ -411,11 +426,23 @@ export class AgentHubManager {
     await rename(tmp,this.#configPath)
   }
 
-  async #saveNativeSessions(){
-    await mkdir(this.#dataDir,{recursive:true})
-    const tmp=join(this.#dataDir,`.native-ses-${randomUUID()}.tmp`)
-    await writeFile(tmp,JSON.stringify(this.#nativeSessions,null,2)+'\n','utf8')
-    await rename(tmp,this.#sessionsPath)
+  #saveNativeSession(key,id){
+    const saving=this.#sessionWrites.then(async()=>{
+      const next=new Map(this.#nativeSessions)
+      next.delete(key)
+      next.set(key,id)
+      if(next.size>MAX_NATIVE_SESSIONS)next.delete(next.keys().next().value)
+      const tmp=join(this.#dataDir,'.native-ses-'+randomUUID()+'.tmp')
+      try{
+        await writeFile(tmp,JSON.stringify(Object.fromEntries(next))+'\n',{encoding:'utf8',mode:0o600,flag:'wx'})
+        await rename(tmp,this.#sessionsPath)
+        this.#nativeSessions=next
+      }finally{
+        await rm(tmp,{force:true}).catch(()=>{})
+      }
+    })
+    this.#sessionWrites=saving.catch(()=>{})
+    return saving
   }
 
   #userHomeDir(){
@@ -425,16 +452,173 @@ export class AgentHubManager {
   async #readEnvToolchains(){
     let nodeSnap=null
     let gitSnap=null
+    let pythonSnap=null
     if(this.#envBridge){
-      ;[nodeSnap,gitSnap]=await Promise.all([
+      ;[nodeSnap,gitSnap,pythonSnap]=await Promise.all([
         this.#envBridge.describeNode?.().catch(()=>null),
         this.#envBridge.describeGit?.().catch(()=>null),
+        this.#envBridge.describePython?.().catch(()=>null),
       ])
     }
-    return {nodeSnap,gitSnap}
+    return {nodeSnap,gitSnap,pythonSnap}
   }
 
-  #collectSearchDirs(nodeSnap,gitSnap){
+  async #discoverOsHostCatalog(){
+    if(this.#env.S17_IDE_DISCOVERY_JSON){
+      try{
+        const parsed=JSON.parse(this.#env.S17_IDE_DISCOVERY_JSON)
+        const apps=Array.isArray(parsed?.installedApps)
+          ?parsed.installedApps
+              .filter(a=>a&&typeof a.installDir==='string')
+              .map(a=>({
+                name:String(a.name||'').trim(),
+                nameLower:String(a.nameLower||a.name||'').trim().toLowerCase(),
+                version:String(a.version||'').trim(),
+                installDir:String(a.installDir).trim(),
+              }))
+          :[]
+        return {
+          toolDirs:Array.isArray(parsed?.toolDirs)?parsed.toolDirs:[],
+          installedApps:apps,
+        }
+      }catch{}
+    }
+    if(typeof this.#probeExec==='function'){
+      return {toolDirs:[],installedApps:[]}
+    }
+    if(this.#osCatalogCache&&Date.now()-this.#osCatalogCache.at<30_000){
+      return this.#osCatalogCache.value
+    }
+
+    const toolDirs=[]
+    const installedApps=[]
+    const addToolDir=d=>{if(typeof d==='string'&&d.trim()&&existsSync(d.trim()))toolDirs.push(d.trim())}
+    const addIdeDir=(name,ver,dir)=>{
+      const cleanDir=String(dir||'').trim().replace(/^"+|"+$/g,'').replace(/[\\/]+$/,'')
+      if(!cleanDir||!existsSync(cleanDir))return
+      installedApps.push({
+        name:String(name||'').trim(),
+        nameLower:String(name||'').trim().toLowerCase(),
+        version:String(ver||'').trim(),
+        installDir:cleanDir,
+      })
+      addToolDir(join(cleanDir,'bin'))
+      addToolDir(join(cleanDir,'resources','app','bin'))
+      addToolDir(join(cleanDir,'Scripts'))
+    }
+
+    const home=this.#userHomeDir()
+    if(this.#platform==='win32'){
+      try{
+        const psBin=this.#env.SystemRoot
+          ?join(this.#env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
+          :'powershell.exe'
+        const script=[
+          "$nodeKeys=@('HKCU:\\Software\\Node.js','HKLM:\\Software\\Node.js','HKLM:\\Software\\WOW6432Node\\Software\\Node.js');",
+          'Get-ItemProperty $nodeKeys -ErrorAction SilentlyContinue | ForEach-Object { if($_.InstallPath){Write-Output ("TOOL`t"+[string]$_.InstallPath)} };',
+          "$pyKeys=@('HKCU:\\Software\\Python\\PythonCore\\*\\InstallPath','HKLM:\\Software\\Python\\PythonCore\\*\\InstallPath','HKLM:\\Software\\WOW6432Node\\Software\\Python\\PythonCore\\*\\InstallPath');",
+          'Get-ItemProperty $pyKeys -ErrorAction SilentlyContinue | ForEach-Object { if($_."(default)"){Write-Output ("TOOL`t"+[string]$_."(default)");Write-Output ("TOOL`t"+(Join-Path ([string]$_."(default)") "Scripts"))} };',
+          "$unKeys=@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*');",
+          "Get-ItemProperty $unKeys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'Antigravity|Trae|ZCode|Qoder|Cursor|Windsurf|CodeBuddy|OpenCodex|Anaconda|Miniconda|Miniforge|Node\\.js' } | ForEach-Object {",
+          '  $dir=[string]$_.InstallLocation;',
+          '  if(-not $dir -and $_.UninstallString -match "^`"?([A-Za-z]:\\\\[^`"]+\\\\)[^\\\\`"]+\\.(exe|bat)`"?"){$dir=$Matches[1]};',
+          '  if($dir){Write-Output ("APP`t"+([string]$_.DisplayName)+"`t"+([string]$_.DisplayVersion)+"`t"+$dir)}',
+          '}',
+        ].join('')
+        const {stdout}=await execFileAsync(psBin,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],{
+          timeout:3600,
+          maxBuffer:192*1024,
+          windowsHide:true,
+        })
+        for(const raw of String(stdout||'').split(/\r?\n/)){
+          const parts=raw.trim().split('\t')
+          if(parts[0]==='TOOL'&&parts[1]){
+            addToolDir(parts[1])
+          }else if(parts[0]==='APP'&&parts[3]){
+            if(/anaconda|miniconda|miniforge|node\.js/i.test(parts[1]||'')){
+              addToolDir(parts[3])
+              addToolDir(join(parts[3],'Scripts'))
+            }else{
+              addIdeDir(parts[1],parts[2],parts[3])
+            }
+          }
+        }
+      }catch{}
+
+      const knownFolderNames=[
+        'Antigravity','Antigravity IDE','Trae','Trae CN','TRAE SOLO',
+        'Cursor','cursor','Qoder','ZCode','CodeBuddy','CodeBuddy CN','Windsurf',
+      ]
+      const baseRoots=[]
+      if(this.#env.LOCALAPPDATA)baseRoots.push(join(this.#env.LOCALAPPDATA,'Programs'))
+      if(this.#env.PROGRAMFILES)baseRoots.push(this.#env.PROGRAMFILES)
+      for(const drv of ['D:\\','E:\\','F:\\','G:\\']){
+        if(!existsSync(drv))continue
+        for(const sub of ['Program','Programs','Programs Installer']){
+          const full=join(drv,sub)
+          if(existsSync(full))baseRoots.push(full)
+        }
+        const nodeRoot=join(drv,'Programs Installer','node')
+        if(existsSync(nodeRoot))addToolDir(nodeRoot)
+        const condaRoot=join(drv,'Program','anaconda3')
+        if(existsSync(condaRoot)){
+          addToolDir(condaRoot)
+          addToolDir(join(condaRoot,'Scripts'))
+        }
+      }
+      for(const rootDir of baseRoots){
+        for(const folder of knownFolderNames){
+          const candidate=join(rootDir,folder)
+          if(existsSync(candidate)){
+            const already=installedApps.some(a=>a.installDir.toLowerCase()===candidate.toLowerCase())
+            if(!already)addIdeDir(folder,'',candidate)
+          }
+        }
+      }
+    }else if(this.#platform==='darwin'){
+      const appRoots=['/Applications',...(home?[join(home,'Applications')]:[])]
+      const macBundles=[
+        'Antigravity.app','Cursor.app','Trae.app','Trae CN.app',
+        'Qoder.app','ZCode.app','CodeBuddy.app','CodeBuddy CN.app','Windsurf.app',
+      ]
+      for(const rootDir of appRoots){
+        for(const bundle of macBundles){
+          const appDir=join(rootDir,bundle)
+          if(!existsSync(appDir))continue
+          let plistVer=''
+          try{
+            const plist=await readFile(join(appDir,'Contents','Info.plist'),'utf8')
+            const m=/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(plist)
+            if(m?.[1])plistVer=m[1].trim()
+          }catch{}
+          installedApps.push({
+            name:bundle.replace(/\.app$/i,''),
+            nameLower:bundle.replace(/\.app$/i,'').toLowerCase(),
+            version:plistVer,
+            installDir:appDir,
+          })
+          addToolDir(join(appDir,'Contents','Resources','app','bin'))
+        }
+      }
+    }else{
+      const linuxRoots=['/opt',...(home?[join(home,'.local','share')]:[])]
+      for(const rootDir of linuxRoots){
+        for(const folder of ['Antigravity','antigravity','Cursor','cursor','Trae','trae','Qoder','qoder','ZCode','zcode','CodeBuddy','codebuddy','Windsurf','windsurf']){
+          const dir=join(rootDir,folder)
+          if(existsSync(dir))addIdeDir(folder,'',dir)
+        }
+      }
+    }
+
+    const value={
+      toolDirs:[...new Set(toolDirs)],
+      installedApps,
+    }
+    this.#osCatalogCache={at:Date.now(),value}
+    return value
+  }
+
+  #collectSearchDirs(nodeSnap,gitSnap,pythonSnap=null,osCatalog=null){
     const systemDirs=[]
     const managedDirs=[]
     const addSys=p=>{if(typeof p==='string'&&p.trim())systemDirs.push(p.trim())}
@@ -442,8 +626,12 @@ export class AgentHubManager {
 
     if(nodeSnap?.globalBinDir)managedDirs.push(nodeSnap.globalBinDir)
     if(nodeSnap?.shimsDir)managedDirs.push(nodeSnap.shimsDir)
+    if(pythonSnap?.toolBinDir)managedDirs.push(pythonSnap.toolBinDir)
+    if(pythonSnap?.shimsDir)managedDirs.push(pythonSnap.shimsDir)
     if(nodeSnap?.binDir)addSys(nodeSnap.binDir)
+    if(pythonSnap?.binDir)addSys(pythonSnap.binDir)
     if(gitSnap?.shimsDir)addSys(gitSnap.shimsDir)
+    if(Array.isArray(osCatalog?.toolDirs))addSysAll(osCatalog.toolDirs)
 
     const pathVar=this.#env.PATH||this.#env.Path||''
     for(const seg of String(pathVar).split(delimiter))addSys(seg)
@@ -457,12 +645,22 @@ export class AgentHubManager {
       if(this.#env.LOCALAPPDATA){
         addSys(join(this.#env.LOCALAPPDATA,'pnpm'))
         addSys(join(this.#env.LOCALAPPDATA,'Programs','Antigravity','bin'))
+        addSys(join(this.#env.LOCALAPPDATA,'Programs','Antigravity IDE','bin'))
         addSys(join(this.#env.LOCALAPPDATA,'Programs','claude','bin'))
         addSys(join(this.#env.LOCALAPPDATA,'Programs','cursor-agent'))
         addSys(join(this.#env.LOCALAPPDATA,'Microsoft','WinGet','Links'))
         addSysAll(listSubdirsSafe(join(this.#env.LOCALAPPDATA,'fnm','node-versions'),'installation'))
       }
       if(home){
+        addSys(join(home,'.gemini','bin'))
+        addSys(join(home,'.cursor','bin'))
+        addSys(join(home,'.trae','bin'))
+        addSys(join(home,'.trae-cn','bin'))
+        addSys(join(home,'.qoder','bin'))
+        addSys(join(home,'.zcode','bin'))
+        addSys(join(home,'.zcode','cli','bin'))
+        addSys(join(home,'.codebuddy','bin'))
+        addSys(join(home,'.kimi','bin'))
         addSys(join(home,'.local','bin'))
         addSys(join(home,'.bun','bin'))
         addSys(join(home,'.cargo','bin'))
@@ -483,6 +681,14 @@ export class AgentHubManager {
         addSys('/home/linuxbrew/.linuxbrew/bin')
       }
       if(home){
+        addSys(join(home,'.gemini','bin'))
+        addSys(join(home,'.cursor','bin'))
+        addSys(join(home,'.trae','bin'))
+        addSys(join(home,'.trae-cn','bin'))
+        addSys(join(home,'.qoder','bin'))
+        addSys(join(home,'.zcode','bin'))
+        addSys(join(home,'.codebuddy','bin'))
+        addSys(join(home,'.kimi','bin'))
         addSys(join(home,'.local','bin'))
         addSys(join(home,'.npm-global','bin'))
         addSys(join(home,'.bun','bin'))
@@ -544,7 +750,7 @@ export class AgentHubManager {
     return ''
   }
 
-  async #runVersionProbe(targetPath,jsEntry,nodeSnap,gitSnap){
+  async #runVersionProbe(targetPath,jsEntry,nodeSnap,gitSnap,pythonSnap=null,systemDirs=null){
     if(typeof this.#probeExec==='function'){
       return this.#probeExec(targetPath,['--version'],{jsEntry})
     }
@@ -554,14 +760,25 @@ export class AgentHubManager {
     if(gitSnap?.claudeCodeEnv?.CLAUDE_CODE_GIT_BASH_PATH){
       cleanEnv.CLAUDE_CODE_GIT_BASH_PATH=gitSnap.claudeCodeEnv.CLAUDE_CODE_GIT_BASH_PATH
     }
-    const prepend=[nodeSnap?.shimsDir,nodeSnap?.binDir,gitSnap?.shimsDir].filter(Boolean)
+    const effectiveSysDirs=systemDirs||this.#collectSearchDirs(nodeSnap,gitSnap,pythonSnap).systemDirs
+    const sysNodeBin=this.#findSystemNodeBinary(effectiveSysDirs)
+    const sysNodeDir=sysNodeBin?dirname(sysNodeBin):''
+    const prepend=[
+      nodeSnap?.shimsDir,
+      nodeSnap?.binDir,
+      sysNodeDir,
+      pythonSnap?.toolBinDir,
+      pythonSnap?.shimsDir,
+      pythonSnap?.binDir,
+      gitSnap?.shimsDir,
+    ].filter(Boolean)
     if(prepend.length){
       cleanEnv.PATH=`${prepend.join(delimiter)}${delimiter}${cleanEnv.PATH||cleanEnv.Path||''}`
     }
 
-    const nodePath=jsEntry&&(nodeSnap?.nodePath||this.#findSystemNodeBinary(this.#collectSearchDirs(nodeSnap,gitSnap).systemDirs))
+    const nodePath=jsEntry&&(nodeSnap?.nodePath||sysNodeBin)
     if(nodePath){
-      if(nodeSnap?.useElectronRunAsNode)cleanEnv.ELECTRON_RUN_AS_NODE='1'
+      if(nodeSnap?.nodePath&&nodeSnap?.useElectronRunAsNode)cleanEnv.ELECTRON_RUN_AS_NODE='1'
       const {stdout,stderr}=await execFileAsync(nodePath,[jsEntry,'--version'],{
         timeout:4000,
         maxBuffer:128*1024,
@@ -658,97 +875,135 @@ export class AgentHubManager {
     }
   }
 
-  async #inspectSingleSpec(spec,{managedDirs,systemDirs,nodeSnap,gitSnap}){
+  *#namedCandidates(dirs,binaries,source){
+    for(const dir of dirs){
+      for(const bin of binaries){
+        for(const file of this.#candidateFileNames(bin)){
+          const path=join(dir,file)
+          if(existsSync(path))yield {path,source}
+        }
+      }
+    }
+  }
+
+  *#managedCandidates(spec,{managedDirs,nodeSnap}){
+    yield* this.#namedCandidates(managedDirs,spec.binaries,'managed')
+    if(nodeSnap?.globalPrefixDir){
+      const path=this.#resolveJsEntryForFound('',spec.jsEntries,nodeSnap)
+      if(path)yield {path,source:'managed'}
+    }
+  }
+
+  *#candidates(spec,customCommand,environment){
+    if(customCommand){
+      if(isAbsolute(customCommand)){
+        if(existsSync(customCommand))yield {path:customCommand,source:'custom'}
+      }else if(!/[\\/]/.test(customCommand)){
+        yield* this.#namedCandidates([...environment.managedDirs,...environment.systemDirs],[customCommand],'custom')
+      }
+      return
+    }
+    yield* this.#managedCandidates(spec,environment)
+    yield* this.#namedCandidates(environment.systemDirs,spec.binaries,'system')
+  }
+
+  async #firstVerified(candidates,spec,{nodeSnap,gitSnap,pythonSnap,systemDirs}){
+    let firstFile
+    let probes=0
+    const visited=new Set()
+    for(const {path,source} of candidates){
+      const identity=this.#platform==='win32'?path.toLowerCase():path
+      if(visited.has(identity))continue
+      visited.add(identity)
+      if(!(await stat(path).catch(()=>null))?.isFile())continue
+      const jsEntry=/\.[cm]?js$/i.test(path)
+        ?path
+        :this.#resolveJsEntryForFound(path,source==='custom'?[]:spec.jsEntries,source==='managed'?nodeSnap:null)
+      const version=parseVersionToken(await this.#runVersionProbe(path,jsEntry,nodeSnap,gitSnap,pythonSnap,systemDirs).catch(()=>''))
+      const file={foundPath:path,source,installed:true,verified:Boolean(version),version,jsEntry}
+      if(file.verified)return file
+      firstFile??=file
+      if(++probes>=MAX_VERSION_PROBES)break
+    }
+    return firstFile??{foundPath:'',source:'missing',installed:false,verified:false,version:'',jsEntry:''}
+  }
+
+  async #detectIdeCompanion(spec,environment){
+    const comp=spec?.ideCompanion
+    if(!comp)return null
+    const {osCatalog,systemDirs,nodeSnap,gitSnap,pythonSnap}=environment
+    const patterns=(comp.appPatterns||[]).map(s=>s.toLowerCase())
+    const matchedApps=(osCatalog?.installedApps||[]).filter(app=>{
+      const nl=String(app?.nameLower||app?.name||'').toLowerCase()
+      return Boolean(nl)&&patterns.some(pat=>nl===pat||nl.startsWith(pat+' ')||nl.includes(pat))
+    })
+
+    const probeLauncherScript=async launcherPath=>{
+      // Only probe non-GUI wrapper scripts (.cmd / .bat / shell wrapper), never spawn raw .exe GUI windows!
+      if(this.#platform==='win32'&&!/\.(?:cmd|bat)$/i.test(launcherPath))return ''
+      try{
+        const out=await this.#runVersionProbe(launcherPath,'',nodeSnap,gitSnap,pythonSnap,systemDirs)
+        return parseVersionToken(out)
+      }catch{
+        return ''
+      }
+    }
+
+    for(const app of matchedApps){
+      const checkBins=comp.launcherBins||[]
+      const binDirs=[
+        join(app.installDir,'bin'),
+        join(app.installDir,'resources','app','bin'),
+        join(app.installDir,'Contents','Resources','app','bin'),
+      ]
+      for(const bDir of binDirs){
+        for(const bName of checkBins){
+          for(const fn of this.#candidateFileNames(bName)){
+            const cand=join(bDir,fn)
+            if(existsSync(cand)){
+              const ver=app.version||(await probeLauncherScript(cand))||'detected'
+              return {idePath:cand,ideVersion:ver}
+            }
+          }
+        }
+      }
+      for(const exeName of comp.mainExes||[]){
+        const exeCand=join(app.installDir,exeName)
+        if(existsSync(exeCand)){
+          return {idePath:exeCand,ideVersion:app.version||'detected'}
+        }
+      }
+      if(this.#platform==='darwin'&&app.installDir.endsWith('.app')&&existsSync(app.installDir)){
+        return {idePath:app.installDir,ideVersion:app.version||'detected'}
+      }
+    }
+
+    for(const {path:launcherPath} of this.#namedCandidates(systemDirs,comp.launcherBins||[],'ide')){
+      if(this.#platform==='win32'&&!/\.(?:cmd|bat)$/i.test(launcherPath))continue
+      const ver=await probeLauncherScript(launcherPath)
+      if(ver)return {idePath:launcherPath,ideVersion:ver}
+    }
+    return null
+  }
+
+  async #inspectSingleSpec(spec,environment){
     const ov=this.#config.overrides?.[spec.key]||{}
     const customCmd=(typeof ov.customCommand==='string'?ov.customCommand.trim():'')||(spec.isCustom?spec.binaries[0]:'')
+    let {foundPath,source,installed,verified,version,jsEntry}=
+      await this.#firstVerified(this.#candidates(spec,customCmd,environment),spec,environment)
+    let ideDetected=false
 
-    let foundPath=''
-    let source='missing'
-
-    if(customCmd){
-      if(isAbsolute(customCmd)){
-        if(existsSync(customCmd)){
-          foundPath=customCmd
-          source='custom'
-        }
-      }else if(!/[\\/]/.test(customCmd)){
-        for(const dir of [...managedDirs,...systemDirs]){
-          for(const fn of this.#candidateFileNames(customCmd)){
-            const cand=join(dir,fn)
-            if(existsSync(cand)){
-              foundPath=cand
-              source='custom'
-              break
-            }
-          }
-          if(foundPath)break
-        }
+    if(!verified&&!customCmd&&spec.ideCompanion){
+      const ideHit=await this.#detectIdeCompanion(spec,environment)
+      if(ideHit){
+        installed=true
+        verified=false
+        ideDetected=true
+        source='ide'
+        foundPath=ideHit.idePath
+        version=ideHit.ideVersion
+        jsEntry=''
       }
-    }
-
-    if(!foundPath&&!customCmd){
-      for(const dir of managedDirs){
-        for(const bin of spec.binaries){
-          for(const fn of this.#candidateFileNames(bin)){
-            const cand=join(dir,fn)
-            if(existsSync(cand)){
-              foundPath=cand
-              source='managed'
-              break
-            }
-          }
-          if(foundPath)break
-        }
-        if(foundPath)break
-      }
-    }
-
-    // Also detect isolated global npm installation directly via jsEntries even if bin wrapper wasn't generated
-    if(!foundPath&&!customCmd&&nodeSnap?.globalPrefixDir&&Array.isArray(spec.jsEntries)&&spec.jsEntries.length>0){
-      const directJs=this.#resolveJsEntryForFound('',spec.jsEntries,nodeSnap)
-      if(directJs){
-        foundPath=directJs
-        source='managed'
-      }
-    }
-
-    if(!foundPath&&!customCmd){
-      for(const dir of systemDirs){
-        for(const bin of spec.binaries){
-          for(const fn of this.#candidateFileNames(bin)){
-            const cand=join(dir,fn)
-            if(existsSync(cand)){
-              foundPath=cand
-              source='system'
-              break
-            }
-          }
-          if(foundPath)break
-        }
-        if(foundPath)break
-      }
-    }
-
-    let installed=false
-    let verified=false
-    let version=''
-    let jsEntry=''
-
-    if(foundPath){
-      try{
-        const st=await stat(foundPath)
-        if(st.isFile()){
-          installed=true
-          jsEntry=/\.[cm]?js$/i.test(foundPath)
-            ?foundPath
-            :this.#resolveJsEntryForFound(foundPath,source==='custom'?[]:spec.jsEntries,source==='managed'?nodeSnap:null)
-          try{
-            const verOut=await this.#runVersionProbe(foundPath,jsEntry,nodeSnap,gitSnap)
-            version=parseVersionToken(verOut)
-            verified=Boolean(version)
-          }catch{}
-        }
-      }catch{}
     }
 
     const {authState,models,defaultModel}=await this.#inspectLocalAuthAndModels(spec,ov)
@@ -757,6 +1012,8 @@ export class AgentHubManager {
     const name=spec.isCustom?spec.customName:agentHubText(spec.nameKey)
     const vendor=spec.isCustom?agentHubText('badge.eco.custom'):agentHubText(spec.vendorKey)
     const description=spec.isCustom?(spec.customDesc||spec.command||''):agentHubText(spec.descKey)
+    const managedPkg=spec.npmPackage||spec.uvPackage||''
+    const installRuntime=spec.npmPackage?'node':(spec.uvPackage?'python':'')
 
     return {
       key:spec.key,
@@ -769,15 +1026,19 @@ export class AgentHubManager {
       protocol:spec.protocol,
       structuredChat:Boolean(spec.structuredChat),
       npmPackage:spec.npmPackage||'',
-      canInstallManaged:Boolean(spec.npmPackage),
+      uvPackage:spec.uvPackage||'',
+      managedPackage:managedPkg,
+      installRuntime,
+      canInstallManaged:Boolean(managedPkg),
       installHintCmd:spec.installHintCmd||'',
       authCommand:spec.authCommand||(spec.binaries?.[0]||''),
       installed,
       verified,
+      ideDetected,
       readyInChat,
       enabledInChat,
       installing:this.#installingKeys.has(spec.key),
-      source, // 'system' | 'managed' | 'custom' | 'missing'
+      source, // 'system' | 'managed' | 'custom' | 'ide' | 'missing'
       version,
       executablePath:foundPath,
       jsEntry,
@@ -839,12 +1100,15 @@ export class AgentHubManager {
   }
 
   async #scan(){
-    const {nodeSnap,gitSnap}=await this.#readEnvToolchains()
-    const {managedDirs,systemDirs}=this.#collectSearchDirs(nodeSnap,gitSnap)
+    const [{nodeSnap,gitSnap,pythonSnap},osCatalog]=await Promise.all([
+      this.#readEnvToolchains(),
+      this.#discoverOsHostCatalog(),
+    ])
+    const {managedDirs,systemDirs}=this.#collectSearchDirs(nodeSnap,gitSnap,pythonSnap,osCatalog)
     const specs=this.#allSpecs()
 
     const agents=await mapWithConcurrency(specs,6,spec=>
-      this.#inspectSingleSpec(spec,{managedDirs,systemDirs,nodeSnap,gitSnap}))
+      this.#inspectSingleSpec(spec,{managedDirs,systemDirs,nodeSnap,gitSnap,pythonSnap,osCatalog}))
 
     this.#cachedScan={
       scannedAt:new Date().toISOString(),
@@ -854,6 +1118,10 @@ export class AgentHubManager {
         nodeReady:Boolean(nodeSnap?.ready),
         nodeVersion:nodeSnap?.nodeVersion||'',
         nodeSource:nodeSnap?.activeSource||'',
+        pythonConnected:Boolean(pythonSnap),
+        pythonReady:Boolean(pythonSnap?.ready),
+        pythonVersion:pythonSnap?.pythonVersion?(pythonSnap.uvVersion?`${pythonSnap.pythonVersion} · uv ${pythonSnap.uvVersion}`:pythonSnap.pythonVersion):'',
+        pythonSource:pythonSnap?.activeSource||'',
         gitConnected:Boolean(gitSnap),
         gitReady:Boolean(gitSnap?.ready),
         gitBashReady:Boolean(gitSnap?.bashReady),
@@ -874,6 +1142,7 @@ export class AgentHubManager {
     const preference=[this.#config.defaultAgentKey,'claude-code','codex','s17','gemini','qwen-code','deepseek-harness','opencode']
     const defaultAgentKey=preference.find(key=>ready.some(a=>a.key===key))||ready[0]?.key||''
     const sorted=[...agents].sort((a,b)=>{
+      if(a.readyInChat!==b.readyInChat)return a.readyInChat?-1:1
       if(a.installed!==b.installed)return a.installed?-1:1
       const aDef=a.key===defaultAgentKey
       const bDef=b.key===defaultAgentKey
@@ -886,7 +1155,10 @@ export class AgentHubManager {
       totalCount:agents.length,
       defaultAgentKey,
       defaultPermissionPolicy:this.#config.defaultPermissionPolicy,
-      envStatus,
+      envStatus:{
+        ...envStatus,
+        installingPkgs:[...this.#envInstallingPkgs],
+      },
       agents:sorted.map(a=>({
         ...a,
         isDefault:a.key===defaultAgentKey&&a.readyInChat,
@@ -918,7 +1190,7 @@ export class AgentHubManager {
       capabilities:{
         streaming:false,
         structuredChat:a.structuredChat,
-        nativeSessionResume:['claude-stream-json','codex-json','opencode-json'].includes(a.protocol),
+        nativeSessionResume:NATIVE_SESSION_PROTOCOLS.has(a.protocol),
       },
     }))
     if(mapped.length===0){
@@ -1015,28 +1287,91 @@ export class AgentHubManager {
     return this.#redetect()
   }
 
+  async ensureEnvPlugin({packageId}={}){
+    const allowed=new Set(['shiqi.env.node','shiqi.env.python','shiqi.env.git'])
+    const pkg=String(packageId||'').trim()
+    if(!allowed.has(pkg))throw Error(`unsupported base env plugin: ${pkg}`)
+    if(!this.#envBridge?.ensureEnvPlugin){
+      throw Error(pkg==='shiqi.env.python'?agentHubText('run.errEnvPythonMissing'):agentHubText('run.errEnvNodeMissing'))
+    }
+    this.#envInstallingPkgs.add(pkg)
+    try{
+      await this.#envBridge.ensureEnvPlugin(pkg)
+      if(pkg==='shiqi.env.git')await this.#envBridge.ensureGit?.().catch(()=>null)
+      return await this.#redetect()
+    }finally{
+      this.#envInstallingPkgs.delete(pkg)
+    }
+  }
+
   async installManagedAgent({key}={}){
     const spec=PRECONFIGURED_AGENT_SPECS.find(s=>s.key===key)
-    if(!spec||!spec.npmPackage){
-      throw Error(`Agent "${key}" does not declare a managed npm package`)
-    }
-    if(!this.#envBridge?.runNpm){
-      throw Error(agentHubText('run.errEnvNodeMissing'))
+    if(!spec||(!spec.npmPackage&&!spec.uvPackage)){
+      throw Error(`Agent "${key}" does not declare a managed package`)
     }
     if(this.#npmBusy)throw Error(agentHubText('act.busyTip'))
     this.#npmBusy=true
     this.#installingKeys.add(key)
     try{
-      const npm=this.#envBridge.runNpm({
-        args:['install','-g',spec.npmPackage+'@latest','--no-audit','--no-fund'],
-        timeoutMs:85_000,
-      })
-      const bash=this.#platform==='win32'&&key==='claude-code'
-        ?this.#envBridge.ensureGit?.().catch(()=>null):null
-      const [result]=await Promise.all([npm,bash])
+      let result=null
+      if(spec.npmPackage){
+        let nodeSnap=await this.#envBridge?.describeNode?.().catch(()=>null)
+        if(!nodeSnap&&this.#envBridge?.ensureEnvPlugin){
+          this.#envInstallingPkgs.add('shiqi.env.node')
+          try{
+            await this.#envBridge.ensureEnvPlugin('shiqi.env.node')
+          }finally{
+            this.#envInstallingPkgs.delete('shiqi.env.node')
+          }
+          nodeSnap=await this.#envBridge?.describeNode?.().catch(()=>null)
+        }
+        if(!this.#envBridge?.runNpm||(!nodeSnap&&this.#envBridge?.ensureEnvPlugin)){
+          throw Error(agentHubText('run.errEnvNodeMissing'))
+        }
+        if(this.#platform==='win32'&&key==='claude-code'){
+          const gitSnap=await this.#envBridge?.describeGit?.().catch(()=>null)
+          if(!gitSnap&&this.#envBridge?.ensureEnvPlugin){
+            this.#envInstallingPkgs.add('shiqi.env.git')
+            try{
+              await this.#envBridge.ensureEnvPlugin('shiqi.env.git').catch(()=>null)
+            }finally{
+              this.#envInstallingPkgs.delete('shiqi.env.git')
+            }
+          }
+        }
+        const npm=this.#envBridge.runNpm({
+          args:['install','-g',spec.npmPackage+'@latest','--no-audit','--no-fund'],
+          timeoutMs:85_000,
+        })
+        const bash=this.#platform==='win32'&&key==='claude-code'
+          ?this.#envBridge.ensureGit?.().catch(()=>null):null
+        ;[result]=await Promise.all([npm,bash])
+      }else if(spec.uvPackage){
+        let pySnap=await this.#envBridge?.describePython?.().catch(()=>null)
+        if(!pySnap&&this.#envBridge?.ensureEnvPlugin){
+          this.#envInstallingPkgs.add('shiqi.env.python')
+          try{
+            await this.#envBridge.ensureEnvPlugin('shiqi.env.python')
+          }finally{
+            this.#envInstallingPkgs.delete('shiqi.env.python')
+          }
+          pySnap=await this.#envBridge?.describePython?.().catch(()=>null)
+        }
+        if(!this.#envBridge?.runUvTool||(!pySnap&&this.#envBridge?.ensureEnvPlugin)){
+          throw Error(agentHubText('run.errEnvPythonMissing'))
+        }
+        result=await this.#envBridge.runUvTool({
+          action:'install',
+          pkg:spec.uvPackage,
+          pythonVersion:spec.uvPython||'3.12',
+          timeoutMs:95_000,
+        })
+      }
       const snapshot=await this.#redetect()
       const item=snapshot.agents.find(a=>a.key===key)
-      if(result?.ok!==true||item?.source!=='managed'||!item.verified){
+      const verified=Boolean(item?.source==='managed'&&item.verified)||
+        (result?.ok===true&&item?.source==='custom'&&await this.#checkManagedInstallation(spec))
+      if(result?.ok!==true||!verified){
         throw Error(agentHubText('run.errManagedVerification',{agent:item?.name||key}))
       }
     }finally{
@@ -1048,38 +1383,66 @@ export class AgentHubManager {
 
   async uninstallManagedAgent({key}={}){
     const spec=PRECONFIGURED_AGENT_SPECS.find(s=>s.key===key)
-    if(!spec||!spec.npmPackage)return this.describeHub()
-    if(!this.#envBridge?.runNpm)throw Error(agentHubText('run.errEnvNodeMissing'))
+    if(!spec||(!spec.npmPackage&&!spec.uvPackage))return this.describeHub()
     if(this.#npmBusy)throw Error(agentHubText('act.busyTip'))
     this.#npmBusy=true
     try{
-      const result=await this.#envBridge.runNpm({
-        args:['uninstall','-g',spec.npmPackage,'--no-audit','--no-fund'],
-        timeoutMs:60_000,
-      })
+      let result=null
+      if(spec.npmPackage){
+        if(!this.#envBridge?.runNpm)throw Error(agentHubText('run.errEnvNodeMissing'))
+        result=await this.#envBridge.runNpm({
+          args:['uninstall','-g',spec.npmPackage,'--no-audit','--no-fund'],
+          timeoutMs:60_000,
+        })
+      }else if(spec.uvPackage){
+        if(!this.#envBridge?.runUvTool)throw Error(agentHubText('run.errEnvPythonMissing'))
+        result=await this.#envBridge.runUvTool({
+          action:'uninstall',
+          pkg:spec.uvPackage,
+          timeoutMs:60_000,
+        })
+      }
       const snapshot=await this.#redetect()
-      if(result?.ok!==true||snapshot.agents.some(a=>a.key===key&&a.source==='managed'&&a.installed)){
+      if(result?.ok!==true||await this.#checkManagedInstallation(spec,{presenceOnly:true})){
         throw Error(agentHubText('run.errManagedVerification',{agent:agentHubText(spec.nameKey)}))
       }
       return snapshot
     }finally{this.#npmBusy=false}
   }
 
+  async #checkManagedInstallation(spec,{presenceOnly=false}={}){
+    const snapshots=await this.#readEnvToolchains()
+    const osCatalog=await this.#discoverOsHostCatalog()
+    const environment={
+      ...snapshots,
+      osCatalog,
+      ...this.#collectSearchDirs(snapshots.nodeSnap,snapshots.gitSnap,snapshots.pythonSnap,osCatalog),
+    }
+    if(!environment.managedDirs.length&&!snapshots.nodeSnap?.globalPrefixDir&&!snapshots.pythonSnap?.toolBinDir){
+      throw Error(agentHubText('run.errManagedVerification',{agent:agentHubText(spec.nameKey)}))
+    }
+    const candidates=this.#managedCandidates(spec,environment)
+    if(presenceOnly){
+      for(const {path} of candidates){
+        if((await stat(path).catch(()=>null))?.isFile())return true
+      }
+      return false
+    }
+    return (await this.#firstVerified(candidates,spec,environment)).verified
+  }
+
   async verifyAgent({key}={}){
     const snap=await this.detect()
     const item=snap.agents.find(a=>a.key===key)
-    if(!item||!item.installed||!item.executablePath){
+    if(!item?.installed||!item.executablePath){
       throw Error(agentHubText('run.errNotInstalled',{agent:item?.name||key}))
     }
-    const {nodeSnap,gitSnap}=await this.#readEnvToolchains()
-    const out=await this.#runVersionProbe(item.executablePath,item.jsEntry,nodeSnap,gitSnap)
-    const version=parseVersionToken(out)
-    if(!version)throw Error(agentHubText('badge.sourceUnverifiedTip',{path:item.executablePath}))
+    if(!item.verified)throw Error(agentHubText('badge.sourceUnverifiedTip',{path:item.executablePath}))
     return {
       ok:true,
       key:item.key,
       name:item.name,
-      version,
+      version:item.version,
       executablePath:item.executablePath,
     }
   }
@@ -1091,12 +1454,26 @@ export class AgentHubManager {
     if(!item?.verified||!item.executablePath||!spec){
       throw Error(agentHubText('run.errNotInstalled',{agent:item?.name||key}))
     }
-    const {nodeSnap,gitSnap}=await this.#readEnvToolchains()
+    const [{nodeSnap,gitSnap,pythonSnap},osCatalog]=await Promise.all([
+      this.#readEnvToolchains(),
+      this.#discoverOsHostCatalog(),
+    ])
+    const {systemDirs}=this.#collectSearchDirs(nodeSnap,gitSnap,pythonSnap,osCatalog)
+    const fallbackSysNode=this.#findSystemNodeBinary(systemDirs)
 
     const env={...this.#env}
     delete env.ELECTRON_RUN_AS_NODE
     delete env.CLAUDECODE
-    const prepend=[nodeSnap?.shimsDir,nodeSnap?.globalBinDir,nodeSnap?.binDir,gitSnap?.shimsDir].filter(Boolean)
+    const prepend=[
+      nodeSnap?.shimsDir,
+      nodeSnap?.globalBinDir,
+      nodeSnap?.binDir,
+      pythonSnap?.toolBinDir,
+      pythonSnap?.shimsDir,
+      pythonSnap?.binDir,
+      gitSnap?.shimsDir,
+      fallbackSysNode?dirname(fallbackSysNode):'',
+    ].filter(Boolean)
     if(prepend.length){
       env.PATH=`${prepend.join(delimiter)}${delimiter}${env.PATH||env.Path||''}`
     }
@@ -1107,7 +1484,7 @@ export class AgentHubManager {
     const authArgs=spec.isCustom?[]:splitArgsString(spec.authCommand).slice(1)
     let authBin=item.executablePath
     if(item.jsEntry){
-      const nodePath=nodeSnap?.nodePath||this.#findSystemNodeBinary(this.#collectSearchDirs(nodeSnap,gitSnap).systemDirs)
+      const nodePath=nodeSnap?.nodePath||fallbackSysNode
       if(!nodePath)throw Error(agentHubText('run.errEnvNodeMissing'))
       authBin=nodePath
       authArgs.unshift(item.jsEntry)
@@ -1269,15 +1646,25 @@ export class AgentHubManager {
     if(!spec||ov?.enabledInChat===false||!item.executablePath){
       return this.#failedTurn('run.errNotInstalled',{agent:targetAgentId||'Agent'})
     }
-    if(cwdCandidate&&(!isAbsolute(cwdCandidate)||!(await stat(cwdCandidate).catch(()=>null))?.isDirectory())){
+    const requestedCwd=cwdCandidate||this.#userHomeDir()||this.#dataDir
+    const workCwd=isAbsolute(requestedCwd)?await realpath(requestedCwd).catch(()=>null):null
+    if(!workCwd||!(await stat(workCwd).catch(()=>null))?.isDirectory()){
       return this.#failedTurn('run.errNoWorkspace',{},item.name)
     }
     run.agentId=item.agentId
-    const {nodeSnap,gitSnap}=await this.#readEnvToolchains()
+    const [{nodeSnap,gitSnap,pythonSnap},osCatalog]=await Promise.all([
+      this.#readEnvToolchains(),
+      this.#discoverOsHostCatalog(),
+    ])
     if(run.cancelled)return this.#cancelledTurn(item.name)
 
-    const sessionKey=`${taskId}::${item.key}`
-    const resumeId=this.#nativeSessions[sessionKey]||''
+    const sessionKey=NATIVE_SESSION_PROTOCOLS.has(spec.protocol)
+      ?createHash('sha256').update(JSON.stringify([
+          taskId,item.key,workCwd,item.executablePath,item.jsEntry,
+          ov.baseUrl||'',ov.apiKey||'',
+        ])).digest('hex')
+      :''
+    const resumeId=this.#nativeSessions.get(sessionKey)||''
     const effectiveModel=(requestedModel&&requestedModel!=='Auto')?requestedModel:(item.defaultModel||'')
     const cliArgs=this.#buildCliInvocation(spec,item,ov,{
       prompt,
@@ -1287,12 +1674,24 @@ export class AgentHubManager {
     })
     if(!cliArgs)return this.#failedTurn('run.errUnsupportedPermission',{agent:item.name},item.name)
 
+    const {systemDirs}=this.#collectSearchDirs(nodeSnap,gitSnap,pythonSnap,osCatalog)
+    const fallbackSysNode=this.#findSystemNodeBinary(systemDirs)
+
     // Build sanitized isolated child environment (InkNexus 17 runtime-env.ts pattern)
     const spawnEnv={...this.#env}
     for(const stripKey of ['CLAUDECODE','CLAUDE_CODE_ENTRYPOINT','CLAUDE_CODE_SSE_PORT','ELECTRON_RUN_AS_NODE']){
       delete spawnEnv[stripKey]
     }
-    const prepend=[nodeSnap?.shimsDir,nodeSnap?.globalBinDir,nodeSnap?.binDir,gitSnap?.shimsDir].filter(Boolean)
+    const prepend=[
+      nodeSnap?.shimsDir,
+      nodeSnap?.globalBinDir,
+      nodeSnap?.binDir,
+      pythonSnap?.toolBinDir,
+      pythonSnap?.shimsDir,
+      pythonSnap?.binDir,
+      gitSnap?.shimsDir,
+      fallbackSysNode?dirname(fallbackSysNode):'',
+    ].filter(Boolean)
     if(prepend.length){
       spawnEnv.PATH=`${prepend.join(delimiter)}${delimiter}${spawnEnv.PATH||spawnEnv.Path||''}`
     }
@@ -1322,8 +1721,6 @@ export class AgentHubManager {
     let execBin=item.executablePath
     let execArgs=cliArgs
     let windowsVerbatimArguments=false
-    const {systemDirs}=this.#collectSearchDirs(nodeSnap,gitSnap)
-    const fallbackSysNode=!nodeSnap?.nodePath&&item.jsEntry?this.#findSystemNodeBinary(systemDirs):''
     if(item.jsEntry&&(nodeSnap?.nodePath||fallbackSysNode)){
       execBin=nodeSnap?.nodePath||fallbackSysNode
       execArgs=[item.jsEntry,...cliArgs]
@@ -1336,7 +1733,6 @@ export class AgentHubManager {
       windowsVerbatimArguments=inv.windowsVerbatimArguments
     }
 
-    const workCwd=cwdCandidate||this.#userHomeDir()||this.#dataDir
     const remainingMs=108_000-(Date.now()-startedAt)
     if(remainingMs<=0)return this.#failedTurn('run.errTimedOut',{},item.name)
 
@@ -1450,9 +1846,8 @@ export class AgentHubManager {
       }
     }
 
-    if(parsed.nativeSessionId&&parsed.nativeSessionId!==resumeId){
-      this.#nativeSessions[sessionKey]=parsed.nativeSessionId
-      await this.#saveNativeSessions().catch(()=>{})
+    if(sessionKey&&SAFE_NATIVE_SESSION_ID.test(parsed.nativeSessionId)&&parsed.nativeSessionId!==resumeId){
+      await this.#saveNativeSession(sessionKey,parsed.nativeSessionId).catch(()=>{})
     }
 
     const modelLabel=effectiveModel||item.name

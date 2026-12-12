@@ -54,6 +54,7 @@ export async function mountPluginView(root,host){
     },
     expandedKeys:new Set(),
     installingKeys:new Set(),
+    installingEnvPkgs:new Set(),
     draftsByKey:{},
   }
 
@@ -176,23 +177,24 @@ export async function mountPluginView(root,host){
   }
 
   function matchesFilter(item){
-    if(state.filter==='ready'&&!item.readyInChat)return false
+    if(state.filter==='ready'&&!item.installed)return false
     if(state.filter==='installable'&&!item.canInstallManaged)return false
     if(state.filter==='cn'&&!['cn','shiqi'].includes(item.ecosystem))return false
     if(state.filter==='global'&&item.ecosystem!=='global')return false
     const q=state.query.trim().toLowerCase()
     if(!q)return true
-    const hay=`${item.name} ${item.key} ${item.vendor} ${item.description} ${item.npmPackage} ${item.installHintCmd}`.toLowerCase()
+    const hay=`${item.name} ${item.key} ${item.vendor} ${item.description} ${item.npmPackage||''} ${item.uvPackage||''} ${item.installHintCmd||''}`.toLowerCase()
     return hay.includes(q)
   }
 
   function renderAgentCard(item){
-    const isBusy=state.loading||state.installingKeys.has(item.key)||item.installing
+    const isBusy=state.loading||state.installingKeys.has(item.key)||item.installing||state.installingEnvPkgs.size>0
     const isExpanded=state.expandedKeys.has(item.key)
+    const isIde=item.source==='ide'||Boolean(item.ideDetected)
     const card=el(
       doc,
       'article',
-      `ahub-agent-card${item.readyInChat?' is-ready':''}${item.isDefault?' is-default':''}`,
+      `ahub-agent-card${item.readyInChat?' is-ready':''}${isIde?' is-ide':''}${item.isDefault?' is-default':''}`,
     )
     card.dataset.agentKey=item.key
 
@@ -210,27 +212,35 @@ export async function mountPluginView(root,host){
       titleRow.append(defPill)
     }
 
-    const unverified=item.installed&&item.verified===false
-    const srcKey=unverified?'badge.sourceUnverified':item.source==='managed'
-      ?'badge.sourceManaged'
-      :(item.source==='custom'
-          ?'badge.sourceCustom'
-          :(item.source==='system'?'badge.sourceSystem':'badge.sourceMissing'))
-    const srcTipKey=unverified?'badge.sourceUnverifiedTip':item.source==='managed'
-      ?'badge.sourceManagedTip'
-      :(item.source==='custom'
-          ?'badge.sourceCustomTip'
-          :(item.source==='system'?'badge.sourceSystemTip':'badge.sourceMissingTip'))
+    const unverified=item.installed&&!isIde&&item.verified===false
+    const srcKey=isIde
+      ?'badge.sourceIde'
+      :(unverified
+          ?'badge.sourceUnverified'
+          :(item.source==='managed'
+              ?'badge.sourceManaged'
+              :(item.source==='custom'
+                  ?'badge.sourceCustom'
+                  :(item.source==='system'?'badge.sourceSystem':'badge.sourceMissing'))))
+    const srcTipKey=isIde
+      ?'badge.sourceIdeTip'
+      :(unverified
+          ?'badge.sourceUnverifiedTip'
+          :(item.source==='managed'
+              ?'badge.sourceManagedTip'
+              :(item.source==='custom'
+                  ?'badge.sourceCustomTip'
+                  :(item.source==='system'?'badge.sourceSystemTip':'badge.sourceMissingTip'))))
     const srcPill=el(
       doc,
       'span',
-      `ahub-pill${item.installed&&!unverified?' is-accent':''}`,
+      `ahub-pill${item.installed&&!unverified?' is-accent':(unverified?' is-warn':'')}`,
       agentHubText(srcKey,{ver:item.version||'-'}),
     )
     srcPill.title=agentHubText(srcTipKey,{path:item.executablePath||'-'})
     titleRow.append(srcPill)
 
-    if(item.installed&&!item.enabledInChat){
+    if(item.installed&&!isIde&&!item.enabledInChat){
       const disPill=el(doc,'span','ahub-pill is-warn',agentHubText('badge.disabled'))
       disPill.title=agentHubText('badge.disabledTip')
       titleRow.append(disPill)
@@ -272,7 +282,67 @@ export async function mountPluginView(root,host){
     // Action buttons row
     const acts=el(doc,'div','ahub-agent-actions')
 
-    if(item.installed){
+    const appendManagedInstallBtn=()=>{
+      if(!item.canInstallManaged)return
+      const isUv=Boolean(item.uvPackage)&&!item.npmPackage
+      const envSt=state.snap?.envStatus||{}
+      const envOk=isUv
+        ?Boolean(envSt.pythonConnected&&envSt.pythonReady)
+        :Boolean(envSt.nodeConnected&&envSt.nodeReady)
+      const pkgLabel=item.managedPackage||item.npmPackage||item.uvPackage
+      const installingNow=state.installingKeys.has(item.key)||item.installing
+      const instBtn=el(doc,'button','ahub-mini-btn is-primary')
+      instBtn.type='button'
+      instBtn.disabled=isBusy
+      instBtn.title=installingNow
+        ?agentHubText('act.installingTip')
+        :(isBusy
+            ?agentHubText('act.busyTip')
+            :(isUv
+                ?agentHubText(envOk?'act.installManagedUvTip':'act.installManagedAutoPyTip',{pkg:pkgLabel})
+                :agentHubText(envOk?'act.installManagedTip':'act.installManagedAutoNodeTip',{pkg:pkgLabel})))
+      instBtn.append(
+        icon(doc,'download'),
+        el(doc,'span',undefined,agentHubText(installingNow?'act.installing':'act.installManaged')),
+      )
+      instBtn.addEventListener('click',async()=>{
+        state.error=''
+        state.installingKeys.add(item.key)
+        host.setBusy?.(true)
+        render()
+        try{
+          const next=await callWorker('hub.installAgent',{key:item.key})
+          if(!disposed&&next){
+            state.snap=next
+            syncDraftsFromSnap(next)
+            showToast(agentHubText('toast.installed',{name:item.name}))
+          }
+        }catch(err){
+          if(!disposed)state.error=String(err?.message||err)
+        }finally{
+          state.installingKeys.delete(item.key)
+          host.setBusy?.(false)
+          if(!disposed)render()
+        }
+      })
+      acts.append(instBtn)
+    }
+
+    const appendCopyInstallCmdBtn=()=>{
+      if(!item.installHintCmd)return
+      const copyCmdBtn=el(doc,'button','ahub-mini-btn')
+      copyCmdBtn.type='button'
+      copyCmdBtn.disabled=isBusy
+      copyCmdBtn.title=isBusy?agentHubText('act.busyTip'):agentHubText('act.copyInstallTip',{cmd:item.installHintCmd})
+      copyCmdBtn.append(icon(doc,'copy'),el(doc,'span',undefined,agentHubText('act.copyInstall')))
+      copyCmdBtn.addEventListener('click',async()=>{
+        await host.copyText?.(item.installHintCmd)
+        showToast(agentHubText('toast.copied'))
+      })
+      acts.append(copyCmdBtn)
+    }
+
+    if(item.installed&&!isIde){
       if(item.readyInChat&&!item.isDefault){
         const defBtn=el(doc,'button','ahub-mini-btn',agentHubText('act.setDefault'))
         defBtn.type='button'
@@ -317,6 +387,10 @@ export async function mountPluginView(root,host){
         acts.append(authBtn)
       }
 
+      if(unverified&&item.canInstallManaged){
+        appendManagedInstallBtn()
+      }
+
       const toggleBtn=el(
         doc,
         'button',
@@ -335,55 +409,8 @@ export async function mountPluginView(root,host){
       })
       acts.append(toggleBtn)
     }else{
-      if(item.canInstallManaged){
-        const nodeOk=Boolean(state.snap?.envStatus?.nodeConnected)
-        const installingNow=state.installingKeys.has(item.key)||item.installing
-        const instBtn=el(doc,'button','ahub-mini-btn is-primary')
-        instBtn.type='button'
-        instBtn.disabled=isBusy||!nodeOk
-        instBtn.title=installingNow
-          ?agentHubText('act.installingTip')
-          :(!nodeOk
-              ?agentHubText('run.errEnvNodeMissing')
-              :(isBusy?agentHubText('act.busyTip'):agentHubText('act.installManagedTip',{pkg:item.npmPackage})))
-        instBtn.append(
-          icon(doc,'download'),
-          el(doc,'span',undefined,agentHubText(installingNow?'act.installing':'act.installManaged')),
-        )
-        instBtn.addEventListener('click',async()=>{
-          state.error=''
-          state.installingKeys.add(item.key)
-          host.setBusy?.(true)
-          render()
-          try{
-            const next=await callWorker('hub.installAgent',{key:item.key})
-            if(!disposed&&next){
-              state.snap=next
-              syncDraftsFromSnap(next)
-              showToast(agentHubText('toast.installed',{name:item.name}))
-            }
-          }catch(err){
-            if(!disposed)state.error=String(err?.message||err)
-          }finally{
-            state.installingKeys.delete(item.key)
-            host.setBusy?.(false)
-            if(!disposed)render()
-          }
-        })
-        acts.append(instBtn)
-      }
-
-      if(item.installHintCmd){
-        const copyCmdBtn=el(doc,'button','ahub-mini-btn')
-        copyCmdBtn.type='button'
-        copyCmdBtn.title=agentHubText('act.copyInstallTip',{cmd:item.installHintCmd})
-        copyCmdBtn.append(icon(doc,'copy'),el(doc,'span',undefined,agentHubText('act.copyInstall')))
-        copyCmdBtn.addEventListener('click',async()=>{
-          await host.copyText?.(item.installHintCmd)
-          showToast(agentHubText('toast.copied'))
-        })
-        acts.append(copyCmdBtn)
-      }
+      appendManagedInstallBtn()
+      appendCopyInstallCmdBtn()
     }
 
     const expandBtn=el(
@@ -468,11 +495,11 @@ export async function mountPluginView(root,host){
         footLeft.append(clrKeyBtn)
       }
 
-      if(item.source==='managed'&&item.npmPackage){
+      if(item.source==='managed'&&(item.npmPackage||item.uvPackage)){
         const unBtn=el(doc,'button','ahub-mini-btn is-danger')
         unBtn.type='button'
         unBtn.disabled=isBusy
-        unBtn.title=isBusy?agentHubText('act.busyTip'):agentHubText('act.uninstallManagedTip',{pkg:item.npmPackage})
+        unBtn.title=isBusy?agentHubText('act.busyTip'):agentHubText('act.uninstallManagedTip',{pkg:item.managedPackage||item.npmPackage||item.uvPackage})
         unBtn.append(icon(doc,'trash'),el(doc,'span',undefined,agentHubText('act.uninstallManaged')))
         unBtn.addEventListener('click',async()=>{
           const next=await load('hub.uninstallAgent',{key:item.key})
@@ -616,36 +643,84 @@ export async function mountPluginView(root,host){
     // 2. Hero Overview & Global Orca Permission Policy Card
     const hero=el(doc,'section','ahub-card ahub-hero')
     const heroTop=el(doc,'div','ahub-hero-top')
+    const detectedTotal=snap.installedCount??snap.readyCount
     const readyPill=el(
       doc,
       'span',
-      `ahub-pill${snap.readyCount>0?' is-accent':' is-warn'}`,
-      agentHubText('hero.readyCount',{ready:snap.readyCount,total:snap.totalCount}),
+      `ahub-pill${detectedTotal>0?' is-accent':' is-warn'}`,
+      agentHubText('hero.readyCount',{ready:snap.readyCount,detected:detectedTotal,total:snap.totalCount}),
     )
     readyPill.title=agentHubText(snap.readyCount>0?'hero.readyHint':'hero.emptyHint')
 
     const envSt=snap.envStatus||{}
-    const nodePill=el(
-      doc,
-      'span',
-      `ahub-pill${envSt.nodeConnected&&envSt.nodeReady?' is-accent':' is-warn'}`,
-      envSt.nodeConnected&&envSt.nodeReady
-        ?agentHubText('hero.envNodeOk',{ver:envSt.nodeVersion||'ready'})
-        :agentHubText('hero.envNodeMissing'),
-    )
-    nodePill.title=agentHubText('hero.envNodeTip')
+    const mkEnvPill=({pkgId,connected,ready,ver,okKey,missingKey,tipKey})=>{
+      const installingEnv=Boolean(envSt.installingPkgs?.includes(pkgId))||state.installingEnvPkgs.has(pkgId)
+      if(connected&&ready){
+        const okPill=el(doc,'span','ahub-pill is-accent',agentHubText(okKey,{ver:ver||'ready'}))
+        okPill.title=agentHubText(tipKey)
+        return okPill
+      }
+      const btnPill=el(
+        doc,
+        'button',
+        'ahub-pill ahub-pill-btn is-warn',
+        installingEnv?agentHubText('hero.envInstalling'):agentHubText(missingKey),
+      )
+      btnPill.type='button'
+      btnPill.disabled=state.loading||installingEnv
+      btnPill.title=installingEnv?agentHubText('hero.envInstalling'):agentHubText(tipKey)
+      btnPill.addEventListener('click',async()=>{
+        state.error=''
+        state.installingEnvPkgs.add(pkgId)
+        host.setBusy?.(true)
+        render()
+        try{
+          const next=await callWorker('hub.ensureEnvPlugin',{packageId:pkgId})
+          if(!disposed&&next){
+            state.snap=next
+            syncDraftsFromSnap(next)
+            showToast(agentHubText('toast.envInstalled',{pkg:pkgId}))
+          }
+        }catch(err){
+          if(!disposed)state.error=String(err?.message||err)
+        }finally{
+          state.installingEnvPkgs.delete(pkgId)
+          host.setBusy?.(false)
+          if(!disposed)render()
+        }
+      })
+      return btnPill
+    }
 
-    const gitPill=el(
-      doc,
-      'span',
-      `ahub-pill${envSt.gitConnected&&envSt.gitReady?' is-accent':' is-warn'}`,
-      envSt.gitConnected&&envSt.gitReady
-        ?agentHubText('hero.envGitOk',{ver:envSt.gitVersion||'ready'})
-        :agentHubText('hero.envGitMissing'),
-    )
-    gitPill.title=agentHubText('hero.envGitTip')
+    const nodePill=mkEnvPill({
+      pkgId:'shiqi.env.node',
+      connected:envSt.nodeConnected,
+      ready:envSt.nodeReady,
+      ver:envSt.nodeVersion,
+      okKey:'hero.envNodeOk',
+      missingKey:'hero.envNodeMissing',
+      tipKey:'hero.envNodeTip',
+    })
+    const pythonPill=mkEnvPill({
+      pkgId:'shiqi.env.python',
+      connected:envSt.pythonConnected,
+      ready:envSt.pythonReady,
+      ver:envSt.pythonVersion,
+      okKey:'hero.envPythonOk',
+      missingKey:'hero.envPythonMissing',
+      tipKey:'hero.envPythonTip',
+    })
+    const gitPill=mkEnvPill({
+      pkgId:'shiqi.env.git',
+      connected:envSt.gitConnected,
+      ready:envSt.gitReady,
+      ver:envSt.gitVersion,
+      okKey:'hero.envGitOk',
+      missingKey:'hero.envGitMissing',
+      tipKey:'hero.envGitTip',
+    })
 
-    heroTop.append(readyPill,nodePill,gitPill)
+    heroTop.append(readyPill,nodePill,pythonPill,gitPill)
     hero.append(
       heroTop,
       el(doc,'p','ahub-hero-hint',agentHubText(snap.readyCount>0?'hero.readyHint':'hero.emptyHint')),
@@ -686,7 +761,7 @@ export async function mountPluginView(root,host){
     const allAgents=snap.agents||[]
     const counts={
       all:allAgents.length,
-      ready:allAgents.filter(a=>a.readyInChat).length,
+      ready:allAgents.filter(a=>a.installed).length,
       installable:allAgents.filter(a=>a.canInstallManaged).length,
       cn:allAgents.filter(a=>['cn','shiqi'].includes(a.ecosystem)).length,
       global:allAgents.filter(a=>a.ecosystem==='global').length,

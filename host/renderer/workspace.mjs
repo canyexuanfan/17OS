@@ -11,6 +11,7 @@ import {
   setSkinColorMode,
   shellSettingsValues,
   syncVerifiedAppearance,
+  updateShellPreferences,
   verifiedSkinsSnapshot,
 } from './shell-settings.mjs'
 import {createDownloadProgressWidget,mountMarketUpdate} from './about-market-update.mjs'
@@ -936,3 +937,58 @@ function mountAboutSettings(content){
     content.replaceChildren(head,hero,card)
   }).catch(()=>{if(content.isConnected)content.replaceChildren(head,message(shellText('about.loadFailed'),true))})
 }
+
+bridge?.onShellCommand?.(async(command,params={})=>{
+  switch(command){
+    case 'skin-state':
+      return {
+        activePackageId:activeSkinPackageId(),
+        activeRef:activeSkinRef(),
+        colorMode:shellSettingsValues()['ui.colorMode'],
+        highContrast:Boolean(shellSettingsValues()['ui.highContrast']),
+        skins:verifiedSkinsSnapshot(),
+      }
+    case 'skin-select':{
+      const target=typeof params?.target==='string'&&params.target.trim()?params.target.trim():'default'
+      const ref=await selectActiveSkin(target,bridge)
+      return {ok:true,activeRef:ref,activePackageId:activeSkinPackageId()}
+    }
+    case 'skin-color-mode':{
+      const mode=params?.mode
+      const ok=setSkinColorMode(mode)
+      if(!ok)throw Error('unsupported skin color mode')
+      return {ok:true,colorMode:shellSettingsValues()['ui.colorMode']}
+    }
+    case 'dock-get':
+      return dock.getPresetSnapshot()
+    case 'dock-apply':
+      return dock.applyPresetSnapshot(params?.preset??params)
+    case 'open-plugin':{
+      const scope=params?.scope==='community'?'community':'official'
+      const packageId=String(params?.packageId||'').trim()
+      if(!packageId)throw Error('missing packageId')
+      const opened=await openInstalledPlugin({
+        scope,
+        packageId,
+        publisher:params?.publisher,
+        signingKey:params?.signingKey,
+      })
+      return {ok:opened,packageId}
+    }
+    case 'open-settings':{
+      const targetPage=typeof params?.page==='string'&&params.page.trim()?params.page.trim():'general'
+      move('settings')
+      showSettings(targetPage)
+      return {ok:true,page:activeSettings}
+    }
+    case 'open-home':
+      move(undefined)
+      return {ok:true}
+    case 'prefs-get':
+      return shellSettingsValues()
+    case 'prefs-update':
+      return updateShellPreferences(params?.patch??params)
+    default:
+      throw Error('unsupported shell command')
+  }
+})

@@ -40,6 +40,19 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
     ipcRenderer.on('os:download:progress',listener)
     return ()=>ipcRenderer.removeListener('os:download:progress',listener)
   },
+  onShellCommand:handler=>{
+    const listener=async(_event,req)=>{
+      if(!req||typeof req.id!=='string')return
+      try{
+        const value=await handler(req.command,req.params??{})
+        void ipcRenderer.invoke('os:shell:command-reply',req.id,true,value??null).catch(()=>{})
+      }catch(err){
+        void ipcRenderer.invoke('os:shell:command-reply',req.id,false,String(err?.message||err||'shell command failed')).catch(()=>{})
+      }
+    }
+    ipcRenderer.on('os:shell:command',listener)
+    return ()=>ipcRenderer.removeListener('os:shell:command',listener)
+  },
   marketStatus:()=>ipcRenderer.invoke('os:market:status'),
   catalog:()=>ipcRenderer.invoke('os:market:catalog'),
   prepare:(action,id)=>ipcRenderer.invoke('os:market:prepare',action,id),

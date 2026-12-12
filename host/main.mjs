@@ -13,6 +13,7 @@ import {HOST_TARGETS,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseMani
 import {platformInfo} from './platform-info.mjs'
 import {pluginInterface} from './plugin-interface.mjs'
 import {PluginRuntime} from './plugin-runtime.mjs'
+import {compareVersions} from '../plugins/sdk/semver.mjs'
 import {admitCommunityCatalog,admitCommunitySkinCatalog} from '../plugins/marketplace/community-feed.mjs'
 protocol.registerSchemesAsPrivileged([
   {scheme:'s17-market',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}},
@@ -286,7 +287,12 @@ pluginRoute('os:plugin:settings-save',args=>args.length===3&&frontendBinding(arg
   market.saveAuthorSettings(binding,revision,values,live))
 route('os:platform:info',args=>args.length===1&&['storage','diagnostics'].includes(args[0]),
   async([page])=>{
-    const info=await platformInfo(page,local,app)
+    const readResourceSnapshot=page==='diagnostics'
+      ?()=>pluginRuntime.callPackageWorker('shiqi.resources','resources.v1.snapshot',null,{
+          caller:{packageId:'shiqi.resources',kind:'self'},
+        })
+      :null
+    const info=await platformInfo(page,local,app,{readResourceSnapshot})
     if(page!=='storage')return info
     return {
       ...info,
@@ -561,11 +567,287 @@ function loadShellPluginAssets(){
       throw error
     })
 }
+const MARKET_PROVIDER_METHODS=Object.freeze([
+  'market.catalog',
+  'market.disable',
+  'market.enable',
+  'market.install',
+  'market.rollback',
+  'market.search',
+  'market.skins.list',
+  'market.skins.select',
+  'market.skins.setColorMode',
+  'market.status',
+  'market.uninstall',
+])
+const WORKSPACE_PROVIDER_METHODS=Object.freeze([
+  'workspace.applyDockLayout',
+  'workspace.getDockLayout',
+  'workspace.openHome',
+  'workspace.openPlugin',
+  'workspace.openSettings',
+])
+const SETTINGS_PROVIDER_METHODS=Object.freeze([
+  'settings.getPreferences',
+  'settings.updatePreferences',
+])
+
+const pendingShellCommands=new Map()
+let shellCmdSeq=0
+route('os:shell:command-reply',args=>args.length===3&&typeof args[0]==='string'&&typeof args[1]==='boolean',
+  ([reqId,ok,value])=>{
+    const hit=pendingShellCommands.get(reqId)
+    if(!hit)return false
+    pendingShellCommands.delete(reqId)
+    clearTimeout(hit.timer)
+    if(ok)hit.resolve(value)
+    else hit.reject(Error(typeof value==='string'&&value?value:'shell command failed'))
+    return true
+  })
+
+function invokeShellCommand(command,params={},timeoutMs=8000){
+  if(closing||!window||window.isDestroyed())return Promise.reject(Error('shell window unavailable'))
+  const id=`shell_cmd_${++shellCmdSeq}`
+  return new Promise((resolveCmd,rejectCmd)=>{
+    const timer=setTimeout(()=>{
+      pendingShellCommands.delete(id)
+      rejectCmd(Error(`shell command timed out (${command})`))
+    },timeoutMs)
+    pendingShellCommands.set(id,{resolve:resolveCmd,reject:rejectCmd,timer})
+    try{
+      window.webContents.send('os:shell:command',{id,command,params})
+    }catch(err){
+      clearTimeout(timer)
+      pendingShellCommands.delete(id)
+      rejectCmd(err)
+    }
+  })
+}
+
+let marketRpcChain=Promise.resolve()
+function enqueueMarketRpc(taskFn){
+  const run=marketRpcChain.then(taskFn,taskFn)
+  marketRpcChain=run.then(()=>{},()=>{})
+  return run
+}
+
+async function commitMarketPlan(service,planId,live){
+  const state=await service.commit(planId,live)
+  marketFrameRequest++
+  if(marketFrame&&(!state.enabled||!state.marketUiAvailable||marketFrame.sha256!==state.installed?.sha256)){
+    marketFrame=null
+    releaseView()
+    if(window&&!window.isDestroyed())window.webContents.send('os:market:view-changed',Boolean(state.enabled&&state.marketUiAvailable))
+  }
+  appearanceRequest++
+  titleBarPairs=new Set([defaultTitleBar])
+  if(!state.search)marketSearch.close()
+  authorSearch.close('plugin service grant changed')
+  await pluginRuntime.syncWithMarketplace()
+  if(window&&!window.isDestroyed())window.webContents.send('os:dock:changed')
+  return state
+}
+
+async function ensureMarketProviderActive(live=()=>true){
+  const service=await openMarketplace()
+  const st=await service.status(false)
+  if(!live())throw Error('plugin runtime closed')
+  if(!st?.enabled||!st?.marketUiAvailable){
+    throw Error('插件市场当前未安装或未启用，请先在「设置 → 关于和更新」启用插件市场')
+  }
+  return service
+}
+
+function findInstalledRecord(statusSnap,packageId){
+  for(const item of statusSnap?.officialPlugins||[]){
+    if(item.packageId===packageId)return {item,scope:'official',kind:'plugin'}
+  }
+  for(const item of statusSnap?.skins||[]){
+    if(item.packageId===packageId)return {item,scope:'official',kind:'skin'}
+  }
+  for(const item of statusSnap?.community||[]){
+    if(item.packageId===packageId)return {item,scope:'community',kind:'plugin'}
+  }
+  for(const item of statusSnap?.communitySkins||[]){
+    if(item.packageId===packageId)return {item,scope:'community',kind:'skin'}
+  }
+  return null
+}
+
+const hostSystemProviders={
+  async list(capability,live=()=>true){
+    if(!live())return []
+    if(capability==='provider:market'){
+      const service=await openMarketplace().catch(()=>null)
+      const st=await service?.status(false).catch(()=>null)
+      if(!st?.enabled||!st?.marketUiAvailable)return []
+      return [{
+        packageId:'shiqi.marketplace',
+        version:st.installed?.version||'0.2.5',
+        publisher:'shiqi',
+        title:'插件市场',
+        contributionId:'marketplace.bus',
+        capability:'provider:market',
+        scope:'user',
+        methods:[...MARKET_PROVIDER_METHODS],
+      }]
+    }
+    if(capability==='provider:workspace'){
+      return [{
+        packageId:'shiqi.host.workspace',
+        version,
+        publisher:'shiqi',
+        title:'十七°OS 工作台调度总线',
+        contributionId:'host.workspace.bus',
+        capability:'provider:workspace',
+        scope:'user',
+        methods:[...WORKSPACE_PROVIDER_METHODS],
+      }]
+    }
+    if(capability==='provider:settings'){
+      return [{
+        packageId:'shiqi.host.settings',
+        version,
+        publisher:'shiqi',
+        title:'十七°OS 外观与基础偏好总线',
+        contributionId:'host.settings.bus',
+        capability:'provider:settings',
+        scope:'user',
+        methods:[...SETTINGS_PROVIDER_METHODS],
+      }]
+    }
+    return []
+  },
+  handles(packageId,capability){
+    return (
+      (capability==='provider:market'&&packageId==='shiqi.marketplace')||
+      (capability==='provider:workspace'&&packageId==='shiqi.host.workspace')||
+      (capability==='provider:settings'&&packageId==='shiqi.host.settings')
+    )
+  },
+  async call({packageId,capability,method,params={},live=()=>true}){
+    if(capability==='provider:workspace'&&packageId==='shiqi.host.workspace'){
+      if(!WORKSPACE_PROVIDER_METHODS.includes(method))throw Error('provider method not exported')
+      if(method==='workspace.getDockLayout')return invokeShellCommand('dock-get',{})
+      if(method==='workspace.applyDockLayout')return invokeShellCommand('dock-apply',{preset:params?.preset??params})
+      if(method==='workspace.openPlugin')return invokeShellCommand('open-plugin',params||{})
+      if(method==='workspace.openSettings')return invokeShellCommand('open-settings',params||{})
+      if(method==='workspace.openHome')return invokeShellCommand('open-home',{})
+    }
+    if(capability==='provider:settings'&&packageId==='shiqi.host.settings'){
+      if(!SETTINGS_PROVIDER_METHODS.includes(method))throw Error('provider method not exported')
+      if(method==='settings.getPreferences')return invokeShellCommand('prefs-get',{})
+      if(method==='settings.updatePreferences')return invokeShellCommand('prefs-update',{patch:params?.patch??params})
+    }
+    if(capability==='provider:market'&&packageId==='shiqi.marketplace'){
+      if(!MARKET_PROVIDER_METHODS.includes(method))throw Error('provider method not exported')
+      const service=await ensureMarketProviderActive(live)
+      if(method==='market.status')return service.status(true)
+      if(method==='market.search'){
+        const query=typeof params?.query==='string'?params.query.slice(0,120):''
+        return service.search(query,marketSearch,live)
+      }
+      if(method==='market.skins.list'){
+        const [verified,shellSkin]=await Promise.all([
+          service.verifiedSkins(live),
+          invokeShellCommand('skin-state',{}).catch(()=>null),
+        ])
+        return {verified,shellSkin}
+      }
+      if(method==='market.skins.select'){
+        return invokeShellCommand('skin-select',{target:params?.target??params?.packageId??'default'})
+      }
+      if(method==='market.skins.setColorMode'){
+        return invokeShellCommand('skin-color-mode',{mode:params?.mode})
+      }
+      return enqueueMarketRpc(async()=>{
+        await ensureMarketProviderActive(live)
+        if(method==='market.catalog'){
+          return service.catalog(live)
+        }
+        if(method==='market.install'){
+          const targetPkg=typeof params?.packageId==='string'?params.packageId.trim():''
+          const sourceUrl=typeof params?.sourceUrl==='string'?params.sourceUrl.trim():''
+          const kind=params?.kind==='skin'?'skin':'plugin'
+          if(sourceUrl){
+            const plan=await service.inspectCommunity(sourceUrl,live,kind)
+            await commitMarketPlan(service,plan.id,live)
+            return {ok:true,status:plan.action,packageId:plan.packageId,version:plan.after}
+          }
+          if(!targetPkg)throw Error('missing target packageId')
+          const curStatus=await service.status(true)
+          const found=findInstalledRecord(curStatus,targetPkg)
+          if(found&&params?.upgrade!==true){
+            if(found.item.enabled!==false){
+              return {ok:true,status:'already-active',packageId:targetPkg,version:found.item.version}
+            }
+            const enablePlan=found.scope==='community'
+              ?await service.prepareCommunity('enable',targetPkg)
+              :await service.prepare('enable',targetPkg)
+            await commitMarketPlan(service,enablePlan.id,live)
+            return {ok:true,status:'enabled',packageId:targetPkg,version:found.item.version}
+          }
+          if(params?.scope==='community'){
+            const cPlan=await service.inspectCommunityListing(targetPkg,live,kind)
+            await commitMarketPlan(service,cPlan.id,live)
+            return {ok:true,status:cPlan.action,packageId:cPlan.packageId,version:cPlan.after}
+          }
+          const cat=await service.catalog(live)
+          const candidates=[...(cat.pluginReleases||[]),...(cat.skinReleases||[])]
+            .filter(r=>r.packageId===targetPkg&&r.supported!==false)
+            .sort((a,b)=>compareVersions(b.version,a.version))
+          const best=candidates[0]
+          if(!best)throw Error(`官方插件市场目录中未找到 ${targetPkg}`)
+          if(found&&compareVersions(best.version,found.item.version)<=0){
+            if(found.item.enabled===false){
+              const enablePlan=await service.prepare('enable',targetPkg)
+              await commitMarketPlan(service,enablePlan.id,live)
+              return {ok:true,status:'enabled',packageId:targetPkg,version:found.item.version}
+            }
+            return {ok:true,status:'already-active',packageId:targetPkg,version:found.item.version}
+          }
+          const plan=await service.prepare('install',best.id)
+          await commitMarketPlan(service,plan.id,live)
+          return {ok:true,status:plan.action,packageId:targetPkg,version:best.version}
+        }
+        const lifecycleMap={
+          'market.enable':'enable',
+          'market.disable':'disable',
+          'market.uninstall':'uninstall',
+          'market.rollback':'rollback',
+        }
+        const act=lifecycleMap[method]
+        if(act){
+          const targetPkg=typeof params?.packageId==='string'?params.packageId.trim():''
+          if(!targetPkg)throw Error('missing target packageId')
+          const curStatus=await service.status(true)
+          const found=findInstalledRecord(curStatus,targetPkg)
+          if(!found)throw Error(`未找到已安装的扩展包：${targetPkg}`)
+          if(act==='enable'&&found.item.enabled!==false){
+            return {ok:true,status:'already-enabled',packageId:targetPkg,version:found.item.version}
+          }
+          if(act==='disable'&&found.item.enabled===false){
+            return {ok:true,status:'already-disabled',packageId:targetPkg,version:found.item.version}
+          }
+          const plan=found.scope==='community'
+            ?await service.prepareCommunity(act,targetPkg)
+            :await service.prepare(act,targetPkg)
+          await commitMarketPlan(service,plan.id,live)
+          return {ok:true,status:act,packageId:targetPkg,version:plan.after}
+        }
+        throw Error('provider method not exported')
+      })
+    }
+    throw Error('target provider plugin unavailable')
+  },
+}
+
 const pluginRuntime=new PluginRuntime({
   openMarketplace,
   cacheRoot:join(local,'plugin-runtime-cache'),
   dataRoot:join(activeDataBase,'plugin-data'),
   loadShellAssets:loadShellPluginAssets,
+  systemProviders:hostSystemProviders,
   onRevoked:payload=>{
     if(window&&!window.isDestroyed())window.webContents.send('os:plugin:view-changed',payload)
   },
@@ -656,22 +938,8 @@ pluginRoute('os:market:community-listing',args=>(args.length===1||args.length===
   ([id,kind],live,market)=>market.inspectCommunityListing(id,live,kind))
 pluginRoute('os:market:community-prepare',args=>args.length===2&&['enable','disable','uninstall','rollback'].includes(args[0])&&
   typeof args[1]==='string'&&args[1].length>0&&args[1].length<=160,([action,id],_,market)=>market.prepareCommunity(action,id))
-pluginRoute('os:market:apply',args=>args.length===1&&typeof args[0]==='string'&&ticket.test(args[0]),async([id],live,market)=>{
-  const state=await market.commit(id,live)
-  marketFrameRequest++
-  if(marketFrame&&(!state.enabled||!state.marketUiAvailable||marketFrame.sha256!==state.installed?.sha256)){
-    marketFrame=null
-    releaseView()
-    if(window&&!window.isDestroyed())window.webContents.send('os:market:view-changed',Boolean(state.enabled&&state.marketUiAvailable))
-  }
-  appearanceRequest++
-  titleBarPairs=new Set([defaultTitleBar])
-  if(!state.search)marketSearch.close()
-  authorSearch.close('plugin service grant changed')
-  await pluginRuntime.syncWithMarketplace()
-  if(window&&!window.isDestroyed())window.webContents.send('os:dock:changed')
-  return state
-})
+pluginRoute('os:market:apply',args=>args.length===1&&typeof args[0]==='string'&&ticket.test(args[0]),
+  ([id],live,market)=>commitMarketPlan(market,id,live))
 pluginRoute('os:market:search',args=>args.length===1&&typeof args[0]==='string'&&args[0].length<=120,
   ([query],live,market)=>market.search(query,marketSearch,live))
 pluginRoute('os:plugin:search',args=>args.length===3&&typeof args[0]==='string'&&args[0].length<=160&&

@@ -27,6 +27,7 @@ const SDK_SHARES=Object.freeze([
 export {AGENT_HUB_EXPORTED_METHODS}
 
 export const AGENT_HUB_RUNTIME_IMPORTS=Object.freeze([
+  'provider:market',
   'service:runner',
 ])
 
@@ -64,7 +65,7 @@ export async function buildAgentHubPluginPackage({
   publisherId='shiqi',
   publisherName=agentHubText('pkg.publisherName'),
   packageId=AGENT_HUB_PACKAGE,
-  version='0.1.2',
+  version='0.1.4',
   delivery='author-runtime-v1',
 }){
   await mkdir(outDir,{recursive:true})

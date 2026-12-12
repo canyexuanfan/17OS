@@ -201,7 +201,21 @@ function acceptValue(candidate,value,options){
 }
 
 apply()
-export const shellSettingsValues=()=>values
+export const shellSettingsValues=()=>({...values})
+
+export function updateShellPreferences(patch={}){
+  if(!patch||typeof patch!=='object'||Array.isArray(patch))return {...values}
+  const next={...values}
+  let changed=false
+  for(const [key,,def,options] of groups.general){
+    if(Object.hasOwn(patch,key)&&acceptValue(patch[key],def,options)&&next[key]!==patch[key]){
+      next[key]=patch[key]
+      changed=true
+    }
+  }
+  if(changed)persist(next)
+  return {...values}
+}
 
 function persist(next,statusNode,msg='已自动保存'){
   try{
@@ -264,12 +278,30 @@ function platformInspection(page,content,{bridge,el,button,message}){
   content.append(bodyWrap,status)
 
   const fmtGiB=v=>Number.isFinite(v)?new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format(v/1024**3)+' GiB':'未获取'
-  const fmtMiB=v=>Number.isFinite(v)?new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2}).format(v/1024**2)+' MiB':'未获取'
+  const fmtMiB=v=>Number.isFinite(v)?new Intl.NumberFormat('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1}).format(v/1024**2)+' MiB':'未获取'
 
-  async function loadData(){
-    reload.disabled=true
-    status.setAttribute('role','status')
-    status.textContent='正在读取…'
+  let diagPollTimer=null
+  let diagBootTimer=null
+  let inFlightLoad=false
+
+  function scheduleDiagnosticsSync(){
+    clearTimeout(diagPollTimer)
+    diagPollTimer=null
+    if(storage||!content.isConnected)return
+    diagPollTimer=setTimeout(()=>{
+      if(!content.isConnected)return
+      void loadData({silent:true})
+    },2000)
+  }
+
+  async function loadData({silent=false}={}){
+    if(inFlightLoad)return
+    inFlightLoad=true
+    if(!silent){
+      reload.disabled=true
+      status.setAttribute('role','status')
+      status.textContent='正在读取…'
+    }
     try{
       const result=await bridge.platformInfo(page)
       if(!content.isConnected)return
@@ -366,9 +398,12 @@ function platformInspection(page,content,{bridge,el,button,message}){
         bodyWrap.append(metrics,card)
       }else{
         const metrics=el('div',undefined,'bento-metrics')
+        const wsHint=Number.isFinite(result.privateWorkingSetBytes)
+          ?shellText('settings.diagnosticWorkingSetWithPrivate',{privateWs:fmtMiB(result.privateWorkingSetBytes)})
+          :shellText('settings.diagnosticWorkingSetHint')
         for(const [lbl,val,sub] of [
-          ['活跃进程数',String(result.processes)+' 个','包含主程序与隔离页面进程'],
-          [shellText('settings.diagnosticWorkingSet'),fmtMiB(result.workingSetBytes),shellText('settings.diagnosticWorkingSetHint')],
+          [shellText('settings.diagnosticProcesses'),String(result.processes)+' 个',shellText('settings.diagnosticProcessesHint')],
+          [shellText('settings.diagnosticWorkingSet'),fmtMiB(result.workingSetBytes),wsHint],
           [shellText('settings.diagnosticPrivateCommit'),fmtMiB(result.privateBytes),shellText('settings.diagnosticPrivateCommitHint')],
         ]){
           const m=el('div',undefined,'bento-metric-card')
@@ -377,16 +412,27 @@ function platformInspection(page,content,{bridge,el,button,message}){
         }
         bodyWrap.append(metrics)
       }
-      status.textContent=''
+      if(!silent)status.textContent=''
     }catch{
-      status.setAttribute('role','alert')
-      status.textContent='暂时无法读取本机状态，请点击右上角刷新重试。'
+      if(!silent){
+        status.setAttribute('role','alert')
+        status.textContent='暂时无法读取本机状态，请点击右上角刷新重试。'
+      }
     }finally{
-      reload.disabled=false
+      inFlightLoad=false
+      if(!silent)reload.disabled=false
+      if(!storage&&content.isConnected)scheduleDiagnosticsSync()
     }
   }
 
-  void loadData()
+  void loadData({silent:false})
+  if(!storage){
+    diagBootTimer=setTimeout(()=>{
+      clearTimeout(diagBootTimer)
+      diagBootTimer=null
+      if(content.isConnected)void loadData({silent:true})
+    },520)
+  }
 }
 
 export function mountCoreSettings(page,content,view){
