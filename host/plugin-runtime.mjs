@@ -33,6 +33,7 @@ const ALLOWED_STATIC_EXTS=MIME_BY_EXT.map(([ext])=>ext)
 
 const PLUGIN_FRAME_RESET='\nhtml,body{display:block!important;width:100%;height:100%;margin:0;overflow:hidden;background:var(--paper);color:var(--ink)}'+
   '#plugin-root{display:block!important;grid-row:auto!important;grid-column:auto!important;width:100%;height:100%;overflow-y:auto;overflow-x:hidden}'+
+  'html[data-host-surface="settings"],html[data-host-surface="settings"] body,html[data-host-surface="settings"] #plugin-root{height:auto!important;min-height:0!important;overflow:visible!important;background:transparent!important}'+
   '.content{opacity:1!important;translate:none!important;animation:none!important}'
 
 const PASSTHROUGH_ENV_KEYS=[

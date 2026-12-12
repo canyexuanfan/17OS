@@ -5,6 +5,7 @@ import {
   activeSkinRef,
   coreSettingsPages,
   mountCoreSettings,
+  onShellAppearanceApplied,
   refreshSavedAppearance,
   selectActiveSkin,
   setSkinColorMode,
@@ -13,6 +14,11 @@ import {
   verifiedSkinsSnapshot,
 } from './shell-settings.mjs'
 import {createDownloadProgressWidget,mountMarketUpdate} from './about-market-update.mjs'
+import {
+  SETTINGS_GROUP_ICONS,
+  groupSettingsContributions,
+  resolveSettingsRoute,
+} from './settings-groups.mjs'
 import {formatShellIpcError,shellText} from './ui-text.mjs'
 
 const bridge=window.shiqiOS
@@ -22,7 +28,7 @@ const WARM_KEEPALIVE_MS=20_000
 let navigation=0
 let surface
 let closeSettingsMarket
-let closeSettingsPlugin
+let closeSettingsPlugins=[]
 let activeSettings='general'
 let syncPluginFramesAppearance=null
 
@@ -36,6 +42,7 @@ const NAV_ICONS={
   storage:['M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3z','M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6','M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6'],
   diagnostics:['M3 12h4l3-7 4 14 3-7h4'],
   about:['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8h.01'],
+  ...SETTINGS_GROUP_ICONS,
 }
 
 function navSvg(paths){
@@ -344,6 +351,10 @@ if(/mac/i.test(navigator.platform??'')){
   const railSettings=document.querySelector('#settings')
   if(railSettings)railSettings.dataset.tip='设置 · ⌘ ,'
 }
+onShellAppearanceApplied(()=>{
+  marketController?.syncAppearance?.()
+  syncPluginFramesAppearance?.()
+})
 refreshSavedAppearance(bridge)
 bridge?.onDockChanged?.(()=>{
   refreshSavedAppearance(bridge)
@@ -466,6 +477,13 @@ async function runPluginAction(binding,mounted=()=>true){
 }
 
 let hostUpdateBusy=false
+function disposeSettingsPlugins(){
+  for(const ctrl of closeSettingsPlugins){
+    try{ctrl?.dispose?.()}catch{}
+  }
+  closeSettingsPlugins=[]
+}
+
 function ensureSettingsSlot(){
   let slot=liveSlots.get('settings')
   if(slot)return slot
@@ -474,13 +492,12 @@ function ensureSettingsSlot(){
     id:'settings',
     container,
     warmTimer:0,
-    isBusy:()=>Boolean(hostUpdateBusy||closeSettingsMarket?.isBusy?.()||closeSettingsPlugin?.isBusy?.()),
+    isBusy:()=>Boolean(hostUpdateBusy||closeSettingsMarket?.isBusy?.()||closeSettingsPlugins.some(c=>c?.isBusy?.())),
     release(){
       if(slot.warmTimer){clearTimeout(slot.warmTimer);slot.warmTimer=0}
       closeSettingsMarket?.()
       closeSettingsMarket=undefined
-      closeSettingsPlugin?.dispose?.()
-      closeSettingsPlugin=undefined
+      disposeSettingsPlugins()
       container.remove()
       liveSlots.delete('settings')
       syncRailRunningIndicators()
@@ -623,87 +640,180 @@ function aboutVersionRow(label,version){
   return {row,line,versionCell}
 }
 
+function mountSinglePluginSettingsSection(selected,sectionEl,mergedCount){
+  if(selected.delivery==='author-runtime-v1'){
+    const pending=message(shellText('plugin.loading'))
+    sectionEl.append(pending)
+    let activeMount=true
+    const placeholder={dispose(){activeMount=false},isBusy:()=>false}
+    closeSettingsPlugins.push(placeholder)
+    void Promise.all([
+      import('./plugin-frame.mjs'),
+      bridge.openPluginView?.(selected.rawPackageId,selected.contributionId),
+    ]).then(([{createPluginFrame,syncAllPluginFramesAppearance},ui])=>{
+      syncPluginFramesAppearance=syncAllPluginFramesAppearance
+      if(!activeMount||!sectionEl.isConnected){
+        if(ui)void bridge.closePluginView?.(ui.token)?.catch(()=>{})
+        return
+      }
+      if(!ui){
+        pending.textContent=shellText('plugin.revoked')
+        return
+      }
+      const runtimeCtrl=createPluginFrame({
+        ui,
+        bridge,
+        appearance:appearanceApi,
+        record:platform.record,
+        onStateChange:()=>syncRailRunningIndicators(),
+        layoutBridge:{
+          get:()=>dock.getPresetSnapshot(),
+          apply:preset=>dock.applyPresetSnapshot(preset),
+        },
+        frameClass:'is-settings-frame',
+        hostSurface:'settings',
+        mergedPeers:mergedCount,
+      })
+      const idx=closeSettingsPlugins.indexOf(placeholder)
+      if(idx>=0)closeSettingsPlugins[idx]=runtimeCtrl
+      else closeSettingsPlugins.push(runtimeCtrl)
+      pending.replaceWith(runtimeCtrl.frame)
+    }).catch(()=>{
+      if(activeMount&&sectionEl.isConnected)pending.textContent=shellText('plugin.loadFailed')
+    })
+    return
+  }
+
+  sectionEl.append(el('h2',selected.title),el('p',selected.body))
+  for(const action of selected.actions??[]){
+    const control=button(action.title,()=>runPluginAction({...selected.lease,id:action.id},()=>control.isConnected))
+    sectionEl.append(control)
+  }
+  if(selected.form){
+    const pending=message('正在读取插件设置…')
+    sectionEl.append(pending)
+    void import('./author-settings.mjs').then(({mountAuthorSettings})=>{
+      if(!sectionEl.isConnected)return
+      pending.remove()
+      mountAuthorSettings(selected,sectionEl,{bridge,el,button,message})
+    }).catch(()=>{if(sectionEl.isConnected)pending.textContent='暂时无法打开插件设置。'})
+  }
+}
+
 function showSettings(page,opts={}){
   closeSettingsMarket?.()
   closeSettingsMarket=undefined
-  closeSettingsPlugin?.dispose?.()
-  closeSettingsPlugin=undefined
+  disposeSettingsPlugins()
   const slot=ensureSettingsSlot()
   slot.container.hidden=surface!=='settings'
   const frame=el('div',undefined,'settings-layout')
   const nav=el('nav',undefined,'setting-nav')
-  const pluginPages=dock.settings()
-  const pages=[...coreSettingsPages,['about','关于和更新'],...pluginPages.map(view=>[view.panelId,view.title])]
-  if(!pages.some(([id])=>id===page))page='general'
+  const pluginPages=dock.settings().filter(Boolean)
+  const corePages=[...coreSettingsPages,['about',shellText('settings.navCoreAbout')]]
+  const coreIds=corePages.map(([id])=>id)
+  const pluginGroups=groupSettingsContributions(pluginPages,shellText)
+  const route=resolveSettingsRoute(page,coreIds,pluginGroups)
+  page=route.pageId
   activeSettings=page
   const scrollTarget=Number.isFinite(opts.restoreScrollTop)?opts.restoreScrollTop:0
   viewSnapshots.set('settings',{page:activeSettings,scrollTop:scrollTarget})
-  nav.setAttribute('aria-label','设置页面')
-  nav.append(el('div','系统设置','setting-nav-group-label'))
-  for(const [id,label] of pages){
+
+  nav.setAttribute('aria-label',shellText('settings.ariaNav'))
+  nav.append(el('div',shellText('settings.navSystemGroup'),'setting-nav-group-label'))
+  for(const [id,label] of corePages){
     const item=button('',()=>showSettings(id),label)
-    item.append(navSvg(NAV_ICONS[id]||NAV_ICONS.general),el('span',label))
+    item.append(navSvg(NAV_ICONS[id]||NAV_ICONS.general),el('span',label,'setting-nav-label'))
     if(page===id)item.setAttribute('aria-current','page')
     nav.append(item)
   }
+
+  if(pluginGroups.length>0){
+    nav.append(el('div',shellText('settings.navPluginsGroup'),'setting-nav-group-label is-sub-group'))
+    for(const grp of pluginGroups){
+      const itemNames=grp.items.map(v=>v.title||v.packageTitle||v.rawPackageId).join('、')
+      const tip=grp.items.length>1
+        ?shellText('settings.navMergedTip',{label:grp.label,count:grp.items.length,items:itemNames})
+        :shellText('settings.navSingleTip',{label:grp.label,item:itemNames})
+      const item=button('',()=>showSettings(grp.id),tip)
+      item.append(navSvg(NAV_ICONS[grp.icon]||NAV_ICONS.plug),el('span',grp.label,'setting-nav-label'))
+      if(grp.items.length>1){
+        item.append(el('span',String(grp.items.length),'setting-nav-count'))
+      }
+      if(page===grp.id)item.setAttribute('aria-current','page')
+      nav.append(item)
+    }
+  }
+
   const content=el('div',undefined,'content settings-pane')
   frame.append(nav,content)
+
   if(!mountCoreSettings(page,content,{bridge,el,button,message})){
-    const selected=pluginPages.find(view=>view.panelId===page)
-    if(selected){
-      if(selected.delivery==='author-runtime-v1'){
-        const pending=message(shellText('plugin.loading'))
-        content.append(pending)
-        let activeMount=true
-        closeSettingsPlugin={dispose(){activeMount=false},isBusy:()=>false}
-        void Promise.all([
-          import('./plugin-frame.mjs'),
-          bridge.openPluginView?.(selected.rawPackageId,selected.contributionId),
-        ]).then(([{createPluginFrame,syncAllPluginFramesAppearance},ui])=>{
-          syncPluginFramesAppearance=syncAllPluginFramesAppearance
-          if(!activeMount||!content.isConnected){
-            if(ui)void bridge.closePluginView?.(ui.token)?.catch(()=>{})
-            return
+    if(route.group){
+      const grp=route.group
+      const isMulti=grp.items.length>1
+      let activeFilter='all'
+      const sectionNodes=new Map()
+
+      if(isMulti){
+        const bar=el('div',undefined,'settings-merged-bar')
+        const copy=el('div',undefined,'settings-merged-copy')
+        copy.append(
+          el('h2',grp.label,'settings-merged-title'),
+          el('p',shellText('settings.mergedDesc',{count:grp.items.length}),'settings-merged-desc'),
+        )
+        const pills=el('div',undefined,'settings-merged-pills')
+        const syncFilterPills=()=>{
+          for(const btn of pills.querySelectorAll('.settings-merged-pill')){
+            btn.classList.toggle('is-active',btn.dataset.filterId===activeFilter)
           }
-          if(!ui){
-            pending.textContent=shellText('plugin.revoked')
-            return
+          for(const [panelId,sec] of sectionNodes){
+            sec.hidden=activeFilter!=='all'&&activeFilter!==panelId
           }
-          const runtimeCtrl=createPluginFrame({
-            ui,
-            bridge,
-            appearance:appearanceApi,
-            record:platform.record,
-            onStateChange:()=>syncRailRunningIndicators(),
-            layoutBridge:{
-              get:()=>dock.getPresetSnapshot(),
-              apply:preset=>dock.applyPresetSnapshot(preset),
-            },
-            frameClass:'is-settings-frame',
-          })
-          closeSettingsPlugin=runtimeCtrl
-          pending.replaceWith(runtimeCtrl.frame)
-        }).catch(()=>{
-          if(activeMount&&content.isConnected)pending.textContent=shellText('plugin.loadFailed')
-        })
-      }else{
-        content.append(el('h2',selected.title),el('p',selected.body))
-        for(const action of selected.actions??[]){
-          const control=button(action.title,()=>runPluginAction({...selected.lease,id:action.id},()=>control.isConnected))
-          content.append(control)
         }
-        if(selected.form){
-          const pending=message('正在读取插件设置…')
-          content.append(pending)
-          void import('./author-settings.mjs').then(({mountAuthorSettings})=>{
-            if(!content.isConnected)return
-            pending.remove()
-            mountAuthorSettings(selected,content,{bridge,el,button,message})
-          }).catch(()=>{if(content.isConnected)pending.textContent='暂时无法打开插件设置。'})
+        const allBtn=button(
+          shellText('settings.mergedAll',{count:grp.items.length}),
+          ()=>{activeFilter='all';syncFilterPills()},
+          shellText('settings.mergedAllTip'),
+        )
+        allBtn.className='settings-merged-pill is-active'
+        allBtn.dataset.filterId='all'
+        pills.append(allBtn)
+
+        for(const item of grp.items){
+          const itemTitle=item.title||item.packageTitle||item.rawPackageId
+          const pBtn=button(
+            itemTitle,
+            ()=>{activeFilter=item.panelId;syncFilterPills()},
+            shellText('settings.mergedFocusTip',{title:itemTitle}),
+          )
+          pBtn.className='settings-merged-pill'
+          pBtn.dataset.filterId=item.panelId
+          pills.append(pBtn)
         }
+        bar.append(copy,pills)
+        content.append(bar)
       }
+
+      const stack=el('div',undefined,'settings-merged-stack')
+      for(const item of grp.items){
+        const sec=el('section',undefined,`settings-merged-section${isMulti?' is-multi':''}`)
+        sec.dataset.settingsPanelId=item.panelId
+        sec.dataset.settingsPackageId=item.rawPackageId||item.packageId
+        sectionNodes.set(item.panelId,sec)
+        mountSinglePluginSettingsSection(item,sec,grp.items.length)
+        stack.append(sec)
+      }
+      content.append(stack)
+
+      if(route.focusPanelId&&sectionNodes.has(route.focusPanelId)){
+        setTimeout(()=>{
+          const targetSec=sectionNodes.get(route.focusPanelId)
+          if(targetSec?.isConnected)targetSec.scrollIntoView({block:'start',behavior:'smooth'})
+        },160)
+      }
+    }else{
+      mountAboutSettings(content)
     }
-    else mountAboutSettings(content)
   }
   slot.container.replaceChildren(buildViewHeader('设置'),frame)
   area.scrollTop=scrollTarget

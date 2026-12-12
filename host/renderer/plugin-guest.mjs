@@ -7,6 +7,7 @@ let port=null
 let nextId=0
 let appearanceState={scheme:'light',highContrast:false,css:{}}
 let cleanupView=null
+let cleanupAutoHeight=null
 
 function request(action,payload=null){
   if(!port)return Promise.reject(Error('plugin bridge disconnected'))
@@ -21,12 +22,18 @@ function request(action,payload=null){
 function applyAppearance(state){
   if(!state||typeof state!=='object')return
   appearanceState=state
+  const root=document.documentElement
   for(const [key,value] of Object.entries(state.css||{})){
-    if(value)document.documentElement.style.setProperty(key,value)
-    else document.documentElement.style.removeProperty(key)
+    if(value)root.style.setProperty(key,value)
+    else root.style.removeProperty(key)
   }
-  document.documentElement.dataset.shellScheme=state.scheme||'light'
-  document.documentElement.dataset.shellContrast=String(Boolean(state.highContrast))
+  for(const [attr,value] of Object.entries(state.attributes||{})){
+    if(value)root.dataset[attr]=value
+    else delete root.dataset[attr]
+  }
+  root.dataset.shellScheme=state.scheme||'light'
+  root.dataset.shellContrast=String(Boolean(state.highContrast))
+  root.dataset.shellReduceMotion=String(Boolean(state.reduceMotion))
   for(const fn of [...appearanceListeners]){
     try{fn({scheme:appearanceState.scheme,highContrast:Boolean(appearanceState.highContrast)})}catch{}
   }
@@ -60,7 +67,13 @@ function acceptHandshake(event){
       }
       return
     }
+    if(data.kind==='plugin-merged-peers'){
+      document.documentElement.dataset.mergedPeers=String(Math.max(1,Number(data.mergedPeers)||1))
+      return
+    }
     if(data.kind==='plugin-dispose'){
+      try{cleanupAutoHeight?.()}catch{}
+      cleanupAutoHeight=null
       try{cleanupView?.()}catch{}
       cleanupView=null
       homeSidebarToggleListeners.clear()
@@ -93,11 +106,17 @@ async function mountGuest({
   entryPath,
   canManageLayout=false,
   hostHandlesHomeSidebar=false,
+  hostSurface='',
+  mergedPeers=1,
   loadingCopy,
   errorCopy,
 }){
   const root=document.querySelector('#plugin-root')
   if(!root)return
+  if(hostSurface){
+    document.documentElement.dataset.hostSurface=String(hostSurface)
+    document.documentElement.dataset.mergedPeers=String(Math.max(1,Number(mergedPeers)||1))
+  }
   if(loadingCopy)renderStatus(root,loadingCopy,false)
 
   const mod=await import(entryPath)
@@ -108,10 +127,48 @@ async function mountGuest({
 
   root.replaceChildren()
 
+  if(hostSurface==='settings'){
+    let lastReportedHeight=0
+    let rafId=0
+    const measureAndReport=()=>{
+      rafId=0
+      if(!port)return
+      const childEl=root.firstElementChild
+      const rawH=childEl
+        ?Math.max(childEl.scrollHeight,Math.ceil(childEl.getBoundingClientRect().height))
+        :Math.max(root.scrollHeight,Math.ceil(root.getBoundingClientRect().height))
+      const nextH=Math.max(120,Math.ceil(rawH))
+      if(Math.abs(nextH-lastReportedHeight)>=1){
+        lastReportedHeight=nextH
+        try{port.postMessage({kind:'plugin-content-height',height:nextH})}catch{}
+      }
+    }
+    const scheduleMeasure=()=>{
+      if(!rafId)rafId=requestAnimationFrame(measureAndReport)
+    }
+    const ro=typeof ResizeObserver==='function'?new ResizeObserver(scheduleMeasure):null
+    ro?.observe(root)
+    const mo=typeof MutationObserver==='function'?new MutationObserver(()=>{
+      if(root.firstElementChild)ro?.observe(root.firstElementChild)
+      scheduleMeasure()
+    }):null
+    mo?.observe(root,{childList:true,subtree:true,attributes:true})
+    window.addEventListener('resize',scheduleMeasure)
+    cleanupAutoHeight=()=>{
+      if(rafId)cancelAnimationFrame(rafId)
+      ro?.disconnect()
+      mo?.disconnect()
+      window.removeEventListener('resize',scheduleMeasure)
+    }
+    scheduleMeasure()
+  }
+
   const host=Object.freeze({
     packageId,
     version,
     contributionId,
+    surface:hostSurface||'default',
+    getMergedPeers:()=>Math.max(1,Number(document.documentElement.dataset.mergedPeers)||1),
     canManageLayout:Boolean(canManageLayout),
     hostHandlesHomeSidebar:Boolean(hostHandlesHomeSidebar),
     callSelf:(method,params=null)=>request('callSelf',{method,params}),

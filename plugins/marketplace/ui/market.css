@@ -181,6 +181,166 @@
   margin-bottom: 18px;
 }
 
+.market-category-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.market-category-label {
+  font-size: calc(12 * 1rem / 14);
+  font-weight: 660;
+  color: var(--soft);
+  margin-right: 3px;
+  white-space: nowrap;
+}
+
+.market-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: calc(12.3 * 1rem / 14);
+  font-weight: 620;
+  padding: 4.5px 11.5px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--ink-soft);
+  box-shadow: none;
+  transition: background 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.market-cat-pill svg {
+  width: 12.5px;
+  height: 12.5px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.market-cat-pill:hover:enabled {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.market-cat-pill.is-essential {
+  border-color: var(--tint-strong);
+  background: color-mix(in srgb, var(--tint) 65%, var(--raised));
+  color: var(--accent);
+}
+
+.market-cat-pill.is-essential:hover:enabled {
+  background: var(--tint-strong);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+
+.market-cat-pill.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.market-cat-pill.is-active:hover:enabled {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--accent-ink);
+}
+
+.badge-essential {
+  background: color-mix(in srgb, var(--tint) 82%, var(--raised));
+  color: var(--accent);
+  border-color: var(--tint-strong);
+  font-weight: 680;
+}
+
+.market-download-progress {
+  display: grid;
+  gap: 5px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--paper);
+  border: 1px solid var(--tint-strong);
+  color: var(--ink);
+}
+
+.market-download-progress[hidden] {
+  display: none !important;
+}
+
+.market-download-progress.is-compact {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 4px 9px;
+  gap: 3px;
+  border-radius: 8px;
+}
+
+.market-download-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: calc(11.8 * 1rem / 14);
+  line-height: 1.3;
+}
+
+.market-download-progress.is-compact .market-download-head {
+  font-size: calc(11 * 1rem / 14);
+}
+
+.market-download-phase {
+  font-weight: 650;
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.market-download-stats {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  font-size: calc(11 * 1rem / 14);
+  color: var(--ink-soft);
+  white-space: nowrap;
+  flex: none;
+}
+
+.market-download-bar {
+  width: 100%;
+  height: 6px;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--canvas);
+  accent-color: var(--accent);
+  appearance: none;
+}
+
+.market-download-progress.is-compact .market-download-bar {
+  height: 4.5px;
+}
+
+.market-download-bar::-webkit-progress-bar {
+  background: var(--canvas);
+  border-radius: 999px;
+}
+
+.market-download-bar::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--accent) 0%, var(--accent-hover) 100%);
+  border-radius: 999px;
+  transition: width 110ms linear;
+}
+
 .market-filter-group {
   display: flex;
   align-items: center;
@@ -431,7 +591,7 @@
 .market-badges {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4.5px;
   min-width: 0;
   overflow: hidden;
 }
@@ -439,10 +599,10 @@
 .badge-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: calc(11 * 1rem / 14);
+  gap: 3.5px;
+  font-size: calc(10.8 * 1rem / 14);
   font-weight: 660;
-  padding: 2px 9px;
+  padding: 2px 7.5px;
   border-radius: 999px;
   border: 1px solid transparent;
   white-space: nowrap;
@@ -592,6 +752,15 @@
   gap: 8px;
   padding-top: 11px;
   border-top: 1px solid var(--line);
+}
+
+.market-card-actions button {
+  white-space: nowrap;
+  flex: none;
+}
+
+.market-card-actions:has(.market-download-progress:not([hidden])) .market-card-primary-group {
+  display: none;
 }
 
 .market-card-primary-group {

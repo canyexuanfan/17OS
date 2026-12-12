@@ -1,0 +1,39 @@
+/* shiqi.trace — own stylesheet. Uses only the unified 31-token theme variables exposed on :root / .conv-workbench. */
+
+.trace-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.conv-workbench .trace-filter-btn {
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--conv-line);
+  background: var(--conv-surface);
+  color: var(--conv-ink-soft);
+  font-size: 11px;
+  font-weight: 560;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.conv-workbench .trace-filter-btn:hover:enabled {
+  background: color-mix(in srgb, var(--conv-surface) 76%, var(--conv-accent-soft));
+  border-color: var(--conv-accent-edge);
+  color: var(--conv-ink);
+}
+
+.conv-workbench .trace-filter-btn.is-active,
+.conv-workbench .trace-filter-btn.is-active:hover:enabled {
+  background: var(--conv-accent-soft);
+  border-color: var(--conv-accent-edge);
+  color: var(--conv-accent);
+}
+
+.trace-dur {
+  font-family: "JetBrains Mono", Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--conv-muted);
+  flex: 0 0 auto;
+}

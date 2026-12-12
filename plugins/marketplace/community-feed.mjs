@@ -4,7 +4,7 @@ import {verifyArchive} from '../sdk/pack.mjs'
 import {admitAuthorContributions,AUTHOR_CONTRIBUTION_FILE,AUTHOR_SEARCH_FILE,AUTHOR_VIEW_FILE} from '../sdk/author-contribution.mjs'
 import {AUTHOR_FRONTEND_FILE,admitAuthorFrontend} from '../sdk/author-frontend.mjs'
 import {AUTHOR_RUNTIME_FILE} from '../sdk/author-runtime.mjs'
-import {admitFrontendSkinTokens,SKIN_COMMUNITY_ARCHIVE_MAX_BYTES} from '../sdk/skin-contract.mjs'
+import {admitFrontendSkinTokens,isSkinWallpaperPath,resolveSkinWallpaperAssets,SKIN_COMMUNITY_ARCHIVE_MAX_BYTES} from '../sdk/skin-contract.mjs'
 import {AUTHOR_SKIN_ENTRY,COMMUNITY_SKIN} from './author-market-release.mjs'
 import {hasPureSkinManifest,verifyCommunitySkinAsset} from './skin-release.mjs'
 import {compareVersions} from '../sdk/semver.mjs'
@@ -260,18 +260,20 @@ function inspectCommunitySkinPayload(manifest,entries,archiveByteLength,fallback
     archiveByteLength<=SKIN_COMMUNITY_ARCHIVE_MAX_BYTES&&
     docs.length<=1&&(!docs.length||docs[0].data.length<=OVERVIEW_FILE_BYTES)
   const nonDocEntries=entries.filter(e=>!DOC_FILES.has(e.path))
-  const hasSkinAsset=nonDocEntries.some(e=>e.path===AUTHOR_SKIN_ENTRY)
+  const wallpaperEntries=nonDocEntries.filter(e=>isSkinWallpaperPath(e.path))
+  const coreEntries=nonDocEntries.filter(e=>!isSkinWallpaperPath(e.path))
+  const hasSkinAsset=coreEntries.some(e=>e.path===AUTHOR_SKIN_ENTRY)
 
   if(hasSkinAsset){
-    if(!validPureSkin()||nonDocEntries.length!==1)
+    if(!validPureSkin()||coreEntries.length!==1)
       throw Error('皮肤包不可携带可执行脚本、额外文件或申请任何系统权限')
-    const skin=verifyCommunitySkinAsset(nonDocEntries[0].data,pkg.version)
+    const skin=verifyCommunitySkinAsset(coreEntries[0].data,pkg.version,wallpaperEntries)
     return {isSkin:true,skinName:skin.name,skinDefinition:skin}
   }
 
-  const frontendEntry=nonDocEntries.find(e=>e.path===AUTHOR_FRONTEND_FILE)
-  const contributionEntry=nonDocEntries.find(e=>e.path===AUTHOR_CONTRIBUTION_FILE)
-  if(frontendEntry&&contributionEntry&&nonDocEntries.length===2){
+  const frontendEntry=coreEntries.find(e=>e.path===AUTHOR_FRONTEND_FILE)
+  const contributionEntry=coreEntries.find(e=>e.path===AUTHOR_CONTRIBUTION_FILE)
+  if(frontendEntry&&contributionEntry&&coreEntries.length===2){
     if(frontendEntry.data.length<=16*1024){
       let frontendText='',parsedFrontend=null
       try{
@@ -295,7 +297,9 @@ function inspectCommunitySkinPayload(manifest,entries,archiveByteLength,fallback
         )
         if(admitted.status!=='supported'||admitted.contributions.length!==1||admitted.optionalUnavailable.length)
           throw Error('皮肤包的贡献声明（host-contributions.v1.json）无效或与皮肤标识不匹配')
-        const skin=admitFrontendSkinTokens(decl.id,fallbackDisplayName||pkg.packageId,decl.data.tokens)
+        const baseSkin=admitFrontendSkinTokens(decl.id,fallbackDisplayName||pkg.packageId,decl.data.tokens,decl.data.style)
+        const wallpapers=resolveSkinWallpaperAssets(baseSkin,wallpaperEntries)
+        const skin=wallpapers?Object.freeze({...baseSkin,wallpapers}):baseSkin
         return {isSkin:true,skinName:skin.name,skinDefinition:skin}
       }
     }

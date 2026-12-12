@@ -258,7 +258,10 @@ pluginRoute('os:skin:verified',noArgs,async(_,live,market)=>{
   if(request===appearanceRequest&&live()){
     titleBarPairs=new Set([defaultTitleBar])
     if(result.settled)for(const skin of result.skins){
-      for(const palette of [skin.light,skin.dark])titleBarPairs.add(palette.soft+'/'+palette.ink)
+      for(const palette of [skin.light,skin.dark]){
+        titleBarPairs.add(palette.soft+'/'+palette.ink)
+        titleBarPairs.add(palette.paper+'/'+palette.ink)
+      }
     }
   }
   return result

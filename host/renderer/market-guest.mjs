@@ -15,12 +15,18 @@ function request(method,...args){
 function updateAppearance(state){
   if(!state)return
   appearanceState=state
-  for(const [key,value] of Object.entries(state.css)){
-    if(value)document.documentElement.style.setProperty(key,value)
-    else document.documentElement.style.removeProperty(key)
+  const root=document.documentElement
+  for(const [key,value] of Object.entries(state.css||{})){
+    if(value)root.style.setProperty(key,value)
+    else root.style.removeProperty(key)
   }
-  document.documentElement.dataset.shellScheme=state.scheme
-  document.documentElement.dataset.shellContrast=String(state.highContrast)
+  for(const [attr,value] of Object.entries(state.attributes||{})){
+    if(value)root.dataset[attr]=value
+    else delete root.dataset[attr]
+  }
+  root.dataset.shellScheme=state.scheme
+  root.dataset.shellContrast=String(state.highContrast)
+  root.dataset.shellReduceMotion=String(Boolean(state.reduceMotion))
 }
 
 const appearance=Object.freeze({

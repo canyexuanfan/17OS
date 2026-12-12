@@ -16,11 +16,30 @@
   padding: 0;
   margin-bottom: 0;
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: var(--skin-rail-btn-radius, 9px);
+  clip-path: var(--skin-control-clip, none);
   background: transparent;
   box-shadow: none;
   color: var(--soft);
-  transition: background 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms ease, box-shadow 150ms ease;
+  transition: background var(--skin-transition-ms, 150ms) var(--ease-out), color var(--skin-transition-ms, 150ms) var(--ease-out), transform 120ms ease, box-shadow 150ms ease;
+}
+
+:root[data-shell-rail-style="floating-dock"] .rail:not([inert]) #rail-actions {
+  width: 38px;
+  margin-inline-start: 3px;
+  padding: 6px 0;
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--raised) 76%, transparent);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+
+:root[data-shell-rail-style="orb-rail"] .rail button {
+  border-radius: 50%;
+}
+
+:root[data-shell-rail-style="pill-column"] .rail button {
+  border-radius: 999px;
 }
 
 .rail button:hover:enabled {

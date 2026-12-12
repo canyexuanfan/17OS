@@ -10,7 +10,7 @@ import {
   AUTHOR_RUNTIME_PACKAGES,
   AUTHOR_RUNTIME_SCHEMA,
 } from '../plugins/sdk/author-runtime.mjs'
-import {admitFrontendSkinTokens} from '../plugins/sdk/skin-contract.mjs'
+import {admitFrontendSkinTokens,referencedSkinWallpaperPaths,resolveSkinWallpaperAssets} from '../plugins/sdk/skin-contract.mjs'
 
 export {
   AUTHOR_RUNTIME_ARCHIVE_BYTES,
@@ -264,7 +264,7 @@ export function inspectAuthorPackage({envelope,...owner}){
   ]
   if(composer)contributions.push(composer)
   const completed=frontend
-    ?completeFrontend(contributions,frontend,result,panels,settings,views,runtime?.views,actions,declared,owner)
+    ?completeFrontend(contributions,frontend,result,panels,settings,views,runtime?.views,actions,declared,owner,entries)
     :contributions
   return {contributions:completed,runtime}
 }
@@ -273,7 +273,7 @@ export function assertAuthorCompatibility(candidate){
   return inspectAuthorPackage(candidate).contributions
 }
 
-function completeFrontend(contributions,frontend,result,panels,settings,views,runtimeViews,actions,declared,owner){
+function completeFrontend(contributions,frontend,result,panels,settings,views,runtimeViews,actions,declared,owner,entries=[]){
   const active=new Map(result.contributions.map(row=>[row.id,row]))
   const invalid=()=>Error('前端声明必须绑定同包的有效贡献')
   const hasRenderableView=id=>views.get(id)?.body!==undefined||Boolean(runtimeViews?.get(id)?.entry)
@@ -318,8 +318,20 @@ function completeFrontend(contributions,frontend,result,panels,settings,views,ru
     if(contribution?.family!=='declaration'||contribution.point!==row.kind||
       row.kind==='keymap'&&row.data.bindings.some(binding=>!actions.has(binding.action)))throw invalid()
     if(row.kind==='skin'&&active.has(row.id)){
-      const skin=admitFrontendSkinTokens(row.id,owner?.title||owner?.packageId||row.id,row.data.tokens)
-      deliveredSkins.push({kind:'skin',id:row.id,packageId:owner?.packageId,title:skin.name,light:skin.light,dark:skin.dark})
+      const skin=admitFrontendSkinTokens(row.id,owner?.title||owner?.packageId||row.id,row.data.tokens,row.data.style)
+      const needed=new Set(referencedSkinWallpaperPaths(skin.style))
+      const wpEntries=needed.size&&Array.isArray(entries)?entries.filter(e=>needed.has(e.path)):[]
+      const wallpapers=needed.size?resolveSkinWallpaperAssets(skin,wpEntries):undefined
+      deliveredSkins.push({
+        kind:'skin',
+        id:row.id,
+        packageId:owner?.packageId,
+        title:skin.name,
+        light:skin.light,
+        dark:skin.dark,
+        ...(skin.style?{style:skin.style}:{}),
+        ...(wallpapers?{wallpapers}:{}),
+      })
     }
   }
   return [...contributions,...deliveredActions.values(),...deliveredSkins]

@@ -1,0 +1,51 @@
+/* shiqi.context — own stylesheet. Uses only the unified 31-token theme variables exposed on :root / .conv-workbench. */
+
+.ctx-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--conv-surface);
+  border: 1px solid var(--conv-line);
+  color: var(--conv-ink);
+  font-size: 12px;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ctx-select-row:hover {
+  background: color-mix(in srgb, var(--conv-surface) 84%, var(--conv-accent-soft));
+  border-color: var(--conv-line-strong);
+  color: var(--conv-ink);
+}
+
+.ctx-select-label {
+  color: var(--conv-ink-soft);
+  white-space: nowrap;
+}
+
+.ctx-select {
+  max-width: 145px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--conv-line-strong);
+  background: var(--conv-paper);
+  color: var(--conv-ink);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ctx-select:hover:enabled {
+  background: var(--conv-surface);
+  border-color: var(--conv-accent);
+  color: var(--conv-ink);
+}
+
+.ctx-select:focus-visible {
+  outline: 2px solid var(--conv-accent);
+  outline-offset: 1px;
+}

@@ -1,4 +1,5 @@
 import {readDockLayout} from './workspace-dock-layout.mjs'
+import {validSkinStyleObject} from './skin-contract.mjs'
 
 export const AUTHOR_FRONTEND_FILE='host-frontend.v1.json'
 export const AUTHOR_FRONTEND='s17.desktop.frontend/1'
@@ -53,7 +54,10 @@ const dictionary=(value,limit,valid)=>record(value)&&Object.keys(value).length<=
 
 function validDeclaration({kind,data}){
   switch(kind){
-    case 'skin':return exact(data,['tokens'])&&dictionary(data.tokens,16,token=>matches(/^#[a-f0-9]{6}$/i,token))
+    case 'skin':return record(data)&&Object.hasOwn(data,'tokens')&&
+      Object.keys(data).every(k=>k==='tokens'||k==='style')&&
+      dictionary(data.tokens,16,token=>matches(/^#[a-f0-9]{6}$/i,token))&&
+      (data.style===undefined||validSkinStyleObject(data.style))
     case 'layout':
     case 'workspace-preset':return exact(data,['title','layout'])&&text(data.title,80)&&Boolean(readDockLayout(data.layout))
     case 'language':return exact(data,['locale','messages'])&&matches(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/,data.locale)&&

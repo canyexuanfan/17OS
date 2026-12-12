@@ -1,9 +1,11 @@
 import { AUTHOR_SKIN_ENTRY, SKIN_ARCHIVE_LIMIT, authorArchiveAssetName, isAuthorSkin } from './author-market-release.mjs'
 import { admitCatalog, admitCatalogArchive, downloadFromMirrors, resolveReleaseAssetUrls, sourceApprovedHosts } from './catalog.mjs'
-import { decodeSkinAsset } from '../sdk/skin-contract.mjs'
+import { decodeSkinAsset, isSkinWallpaperPath, resolveSkinWallpaperAssets } from '../sdk/skin-contract.mjs'
 
-export function verifyCommunitySkinAsset(assetBytes, expectedVersion) {
-  return decodeSkinAsset(assetBytes, expectedVersion, { requireCanonical: true })
+export function verifyCommunitySkinAsset(assetBytes, expectedVersion, wallpaperEntries = []) {
+  const skin = decodeSkinAsset(assetBytes, expectedVersion, { requireCanonical: true })
+  const wallpapers = resolveSkinWallpaperAssets(skin, wallpaperEntries)
+  return wallpapers ? Object.freeze({ ...skin, wallpapers }) : skin
 }
 
 export function hasPureSkinManifest(manifest) {
@@ -22,14 +24,18 @@ export function admitSkinRelease(release, archive, signature) {
     throw Error('unsupported skin release')
   const { manifest, entries } = admitCatalogArchive(release, archive, signature)
   const { compatibility } = manifest
-  const [asset] = entries
+  const asset = entries.find(item => item.path === AUTHOR_SKIN_ENTRY)
+  const wallpaperEntries = entries.filter(item => item.path !== AUTHOR_SKIN_ENTRY)
   if (manifest.publisher.id !== 'shiqi' || compatibility.hostContract.min !== 1 ||
     compatibility.hostContract.max !== 1 ||
     !compatibility.platforms.some(platform => platform === 'any' || platform === 'win32-x64') ||
-    !hasPureSkinManifest(manifest) || entries.length !== 1 || asset?.path !== AUTHOR_SKIN_ENTRY)
+    !hasPureSkinManifest(manifest) || !asset ||
+    wallpaperEntries.some(item => !isSkinWallpaperPath(item.path)))
     throw Error('unsupported skin package')
   const id = release.packageId.slice('shiqi.skin.'.length)
-  return decodeSkinAsset(asset.data, release.version, { expectedId: id, requireCanonical: true })
+  const skin = decodeSkinAsset(asset.data, release.version, { expectedId: id, requireCanonical: true })
+  const wallpapers = resolveSkinWallpaperAssets(skin, wallpaperEntries)
+  return wallpapers ? Object.freeze({ ...skin, wallpapers }) : skin
 }
 
 export async function acquireSkinRelease(release, signal, fetcher, source=null, onProgress=null) {
@@ -44,12 +50,15 @@ export async function acquireSkinRelease(release, signal, fetcher, source=null, 
   return { archive, signature }
 }
 
-export function readInstalledSkin(record, source, now) {
+export function readInstalledSkin(record, source, now, archiveBytes = null, catalogBytes = null) {
   if (!Number.isSafeInteger(record.installedAt) || record.installedAt > now)
     throw Error('invalid skin installation witness')
-  const catalog = admitCatalog(Buffer.from(record.catalog, 'base64'), source, record.installedAt)
+  const rawCatalog = catalogBytes ?? Buffer.from(record.catalog, 'base64')
+  const rawArchive = archiveBytes ?? Buffer.from(record.archive, 'base64')
+  const catalog = admitCatalog(rawCatalog, source, record.installedAt)
   const release = catalog.entries.get(record.releaseId)
   if (!release || release.packageId !== record.packageId) throw Error('skin release was not signed')
-  const skin = admitSkinRelease(release, Buffer.from(record.archive, 'base64'), Buffer.from(record.signature, 'base64'))
+  if (record.sha256 && release.packageSha256 !== record.sha256) throw Error('skin release digest mismatch')
+  const skin = admitSkinRelease(release, rawArchive, Buffer.from(record.signature, 'base64'))
   return { release, skin }
 }

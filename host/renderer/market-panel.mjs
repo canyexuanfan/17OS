@@ -1,4 +1,4 @@
-import {SHELL_SKIN_CSS_PROPS} from '../../plugins/sdk/skin-contract.mjs'
+import {SHELL_SKIN_CSS_PROPS,SHELL_SKIN_DATA_ATTRS} from '../../plugins/sdk/skin-contract.mjs'
 
 const hostOperations=new Set(['appearance-refresh','appearance-select','appearance-mode','open-plugin','notice','leave'])
 const activeTaskMethods=new Set(['prepare','inspectCommunity','inspectCommunityListing','prepareCommunity','apply'])
@@ -52,8 +52,10 @@ export function createMarketFrame({ui,bridge,initialRoute,initialState,appearanc
   function snapshot(){
     const root=document.documentElement
     const css=Object.fromEntries([...SHELL_SKIN_CSS_PROPS,'--shell-font-size'].map(key=>[key,root.style.getPropertyValue(key)]))
+    const attributes=Object.fromEntries(SHELL_SKIN_DATA_ATTRS.map(key=>[key,root.dataset[key]??'']))
     return {packageId:appearance.activeSkinPackageId(),ref:appearance.activeSkinRef(),mode:appearance.getColorMode(),
-      highContrast:appearance.isHighContrast(),skins:appearance.verifiedSkinsSnapshot(),css,scheme:root.dataset.shellScheme??'light'}
+      highContrast:appearance.isHighContrast(),reduceMotion:root.dataset.shellReduceMotion==='true',
+      skins:appearance.verifiedSkinsSnapshot(),css,attributes,scheme:root.dataset.shellScheme??'light'}
   }
   async function hostOperation(method,args){
     await bridge.callMarketView(ui.token,'check',[])

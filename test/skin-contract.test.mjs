@@ -10,12 +10,15 @@ import {
   SKIN_ASSET_FILE,
   SKIN_ASSET_MAGIC,
   SHELL_SKIN_CSS_PROPS,
+  SHELL_SKIN_DATA_ATTRS,
   admitFrontendSkinTokens,
   admitSkinPalette,
+  admitSkinWallpaperBytes,
   contrastRatio,
   decodeSkinAsset,
   deriveShellCssVariables,
   encodeSkinAsset,
+  resolveSkinWallpaperAssets,
 } from '../plugins/sdk/skin-contract.mjs'
 import {AUTHOR_CONTRIBUTION_FILE,AUTHOR_VIEW_FILE} from '../plugins/sdk/author-contribution.mjs'
 import {HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
@@ -391,4 +394,98 @@ test('verifiedSkins projects enabled official, Carrier A/B community and composi
   await cold.commit((await cold.prepare('uninstall','shiqi.skin.night')).id)
   await cold.commit((await cold.prepareCommunity('uninstall',compositePkgId)).id)
   assert.deepEqual((await openMarket().verifiedSkins()).skins,[])
+})
+
+test('Rich Skin Engine v1.1 supports S17SKN01 v2 backgrounds, verified local wallpapers, GPU motion, and window/control shapes',()=>{
+  const safeSvg=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120"><rect width="200" height="120" fill="#0d1522"/><circle cx="80" cy="50" r="40" fill="#38bdf8" opacity="0.4"/></svg>','utf8')
+  const dataUrl=admitSkinWallpaperBytes('wallpapers/aurora.svg',safeSvg)
+  assert.ok(dataUrl.startsWith('data:image/svg+xml;base64,'))
+
+  // Unsafe SVG scripts, event handlers, foreignObject, or external URLs fail closed
+  assert.throws(
+    ()=>admitSkinWallpaperBytes('wallpapers/evil.svg',Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')),
+    /unsafe SVG wallpaper/,
+  )
+  assert.throws(
+    ()=>admitSkinWallpaperBytes('wallpapers/evil2.svg',Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>')),
+    /unsafe SVG wallpaper/,
+  )
+  assert.throws(
+    ()=>admitSkinWallpaperBytes('wallpapers/ext.svg',Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/bg.png"/></svg>')),
+    /unsafe SVG wallpaper/,
+  )
+  assert.throws(
+    ()=>admitSkinWallpaperBytes('../escape.svg',safeSvg),
+    /invalid skin wallpaper path/,
+  )
+
+  const richStyle={
+    background:{preset:'cyber-grid',primaryGlow:'#A855F7',secondaryGlow:'#EC4899',glowOpacity:0.3,patternOpacity:0.12,angle:120},
+    wallpapers:{
+      dark:{asset:'wallpapers/aurora.svg',target:'both',fit:'cover',position:'center',opacity:0.35,blur:2,scrim:0.8},
+    },
+    surfaces:{islandOpacity:0.84,cardOpacity:0.88,backdropBlur:16,borderStyle:'glow'},
+    motion:{ambient:'aurora-drift',speed:'vivid',intensity:0.75,interaction:'bouncy'},
+    chrome:{controlShape:'cyber-cut',windowControls:'cyber-frame',islandStyle:'neon-frame',railStyle:'floating-dock',radiusScale:1.1},
+  }
+
+  const encodedV2=encodeSkinAsset({
+    version:'0.2.0',
+    id:'obsidian',
+    name:'曜石霓虹',
+    light:LIGHT_PALETTE,
+    dark:DARK_PALETTE,
+    style:richStyle,
+  })
+  const decodedV2=decodeSkinAsset(encodedV2,'0.2.0',{expectedId:'obsidian'})
+  assert.equal(decodedV2.style.background.primaryGlow,'#a855f7')
+  assert.equal(decodedV2.style.chrome.controlShape,'cyber-cut')
+  assert.equal(decodedV2.style.chrome.windowControls,'cyber-frame')
+  assert.equal(decodedV2.style.motion.ambient,'aurora-drift')
+
+  // Wallpaper resolution rejects missing or unreferenced wallpaper entries
+  assert.throws(()=>resolveSkinWallpaperAssets(decodedV2,[]),/missing skin wallpaper file/)
+  assert.throws(
+    ()=>resolveSkinWallpaperAssets(decodedV2,[
+      {path:'wallpapers/aurora.svg',data:safeSvg},
+      {path:'wallpapers/unreferenced.svg',data:safeSvg},
+    ]),
+    /unreferenced or invalid skin wallpaper/,
+  )
+  const resolvedWp=resolveSkinWallpaperAssets(decodedV2,[{path:'wallpapers/aurora.svg',data:safeSvg}])
+  assert.equal(resolvedWp.dark,dataUrl)
+
+  const derived=deriveShellCssVariables(DARK_PALETTE,decodedV2.style,{
+    schemeSlot:'dark',
+    wallpapers:resolvedWp,
+  })
+  assert.deepEqual(Object.keys(derived.variables),SHELL_SKIN_CSS_PROPS)
+  assert.deepEqual(Object.keys(derived.attributes),SHELL_SKIN_DATA_ATTRS)
+  assert.equal(derived.attributes.shellControlShape,'cyber-cut')
+  assert.equal(derived.attributes.shellWindowControls,'cyber-frame')
+  assert.equal(derived.attributes.shellIslandStyle,'neon-frame')
+  assert.equal(derived.attributes.shellRailStyle,'floating-dock')
+  assert.equal(derived.attributes.shellAmbient,'aurora-drift')
+  assert.match(derived.variables['--skin-control-clip'],/^polygon\(/)
+  assert.ok(derived.variables['--skin-canvas-wallpaper'].startsWith('url("data:image/svg+xml;base64,'))
+  assert.ok(derived.variables['--skin-island-wallpaper'].startsWith('url("data:image/svg+xml;base64,'))
+  assert.equal(derived.variables['--skin-surface-blur'],'16px')
+  assert.equal(derived.variables['--skin-ambient-duration'],'9s')
+
+  // Carrier B frontend skin tokens also support optional style
+  const feRich=admitFrontendSkinTokens('sakura','樱粉微光',{
+    paper:LIGHT_PALETTE.paper,
+    raised:LIGHT_PALETTE.raised,
+    soft:LIGHT_PALETTE.soft,
+    ink:LIGHT_PALETTE.ink,
+    muted:LIGHT_PALETTE.muted,
+    accent:LIGHT_PALETTE.accent,
+    'accent-text':LIGHT_PALETTE.accentText,
+  },{
+    chrome:{controlShape:'circle',windowControls:'orb-dots',railStyle:'orb-rail'},
+  })
+  const orbDerived=deriveShellCssVariables(feRich.light,feRich.style,{schemeSlot:'light'})
+  assert.equal(orbDerived.attributes.shellWindowControls,'orb-dots')
+  assert.equal(orbDerived.variables['--skin-chrome-radius'],'50%')
+  assert.equal(orbDerived.variables['--skin-rail-btn-radius'],'50%')
 })

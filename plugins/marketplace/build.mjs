@@ -9,7 +9,7 @@ import {MARKETPLACE,MARKETPLACE_STYLE_ENTRY,MARKETPLACE_UI_ENTRY} from './catalo
 const here=dirname(fileURLToPath(import.meta.url))
 
 export async function buildMarketplacePackage({
-  version='0.2.0',
+  version='0.2.5',
   signer=null,
   outDir=null,
 }={}){

@@ -1,5 +1,5 @@
 import {shortcutError,shortcutIdentity,shortcutLabel,shortcutPlatform} from './shortcuts.mjs'
-import {deriveShellCssVariables,SHELL_SKIN_CSS_PROPS} from '../../plugins/sdk/skin-contract.mjs'
+import {deriveShellCssVariables,SHELL_SKIN_CSS_PROPS,SHELL_SKIN_DATA_ATTRS} from '../../plugins/sdk/skin-contract.mjs'
 import {shellText} from './ui-text.mjs'
 
 export const coreSettingsPages=[
@@ -54,6 +54,19 @@ try{
 
 const root=document.documentElement
 const systemDarkMedia=typeof window.matchMedia==='function'?window.matchMedia('(prefers-color-scheme: dark)'):null
+const appearanceAppliedListeners=new Set()
+
+export function onShellAppearanceApplied(listener){
+  if(typeof listener!=='function')return ()=>{}
+  appearanceAppliedListeners.add(listener)
+  return ()=>appearanceAppliedListeners.delete(listener)
+}
+
+function notifyAppearanceApplied(){
+  for(const fn of [...appearanceAppliedListeners]){
+    try{fn()}catch{}
+  }
+}
 
 function restoreDefaultAppearance(bridge=lastBridge){
   activeAppliedSkin=undefined
@@ -61,7 +74,9 @@ function restoreDefaultAppearance(bridge=lastBridge){
   root.dataset.shellScheme='light'
   root.style.removeProperty('color-scheme')
   for(const prop of SHELL_SKIN_CSS_PROPS)root.style.removeProperty(prop)
+  for(const attr of SHELL_SKIN_DATA_ATTRS)delete root.dataset[attr]
   void bridge?.syncTitleBar?.('#f3f2ed','#172624')?.catch?.(()=>{})
+  notifyAppearanceApplied()
 }
 
 function applyVerifiedSkinFromCache(bridge=lastBridge){
@@ -77,9 +92,13 @@ function applyVerifiedSkinFromCache(bridge=lastBridge){
   const mode=values['ui.colorMode']
   const preferDark=mode==='深色'?true:mode==='浅色'?false:
     (matched.defaultScheme==='dark'||Boolean(systemDarkMedia?.matches))
+  const schemeSlot=preferDark?'dark':'light'
   const palette=preferDark?matched.dark:matched.light
   try{
-    const derived=deriveShellCssVariables(palette)
+    const derived=deriveShellCssVariables(palette,matched.style,{
+      schemeSlot,
+      wallpapers:matched.wallpapers,
+    })
     activeAppliedSkin=matched
     root.dataset.shellSkin=matched.packageId
     root.dataset.shellScheme=derived.scheme
@@ -87,7 +106,11 @@ function applyVerifiedSkinFromCache(bridge=lastBridge){
     for(const [prop,val] of Object.entries(derived.variables)){
       root.style.setProperty(prop,val)
     }
+    for(const [attr,val] of Object.entries(derived.attributes)){
+      root.dataset[attr]=val
+    }
     void bridge?.syncTitleBar?.(derived.titleBar.color,derived.titleBar.symbolColor)?.catch?.(()=>{})
+    notifyAppearanceApplied()
   }catch{
     restoreDefaultAppearance(bridge)
   }

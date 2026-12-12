@@ -1,4 +1,4 @@
-import {SHELL_SKIN_CSS_PROPS} from '../../plugins/sdk/skin-contract.mjs'
+import {SHELL_SKIN_CSS_PROPS,SHELL_SKIN_DATA_ATTRS} from '../../plugins/sdk/skin-contract.mjs'
 import {shellText} from './ui-text.mjs'
 
 const mountedFrames=new Set()
@@ -38,6 +38,8 @@ export function createPluginFrame({
   onStateChange=null,
   layoutBridge=null,
   frameClass='',
+  hostSurface='',
+  mergedPeers=1,
 }){
   const frame=document.createElement('iframe')
   frame.className=['plugin-sandbox-frame',frameClass].filter(Boolean).join(' ')
@@ -59,12 +61,15 @@ export function createPluginFrame({
     const root=document.documentElement
     const css=Object.fromEntries([...SHELL_SKIN_CSS_PROPS,'--shell-font-size']
       .map(key=>[key,root.style.getPropertyValue(key)]))
+    const attributes=Object.fromEntries(SHELL_SKIN_DATA_ATTRS.map(key=>[key,root.dataset[key]??'']))
     return {
       packageId:appearance?.activeSkinPackageId?.()??'default',
       ref:appearance?.activeSkinRef?.()??'default',
       mode:appearance?.getColorMode?.()??shellText('skin.modeAuto'),
       highContrast:Boolean(appearance?.isHighContrast?.()),
+      reduceMotion:root.dataset.shellReduceMotion==='true',
       css,
+      attributes,
       scheme:root.dataset.shellScheme??'light',
     }
   }
@@ -108,6 +113,8 @@ export function createPluginFrame({
       entryPath:ui.entryPath,
       canManageLayout:Boolean(ui.canManageLayout&&layoutBridge),
       hostHandlesHomeSidebar:Boolean(onHomeSidebarState),
+      hostSurface,
+      mergedPeers,
       appearance:snapshotAppearance(),
       loadingCopy:shellText('plugin.loading'),
       errorCopy:shellText('plugin.loadFailed'),
@@ -119,6 +126,13 @@ export function createPluginFrame({
     if(data.kind==='plugin-state'){
       guestBusy=Boolean(data.busy)
       emitState()
+      return
+    }
+    if(data.kind==='plugin-content-height'&&hostSurface==='settings'){
+      const h=Number(data.height)
+      if(Number.isFinite(h)&&h>0){
+        frame.style.height=`${Math.max(120,Math.min(Math.ceil(h),60000))}px`
+      }
       return
     }
     if(data.kind==='plugin-home-sidebar'){

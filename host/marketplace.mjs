@@ -11,7 +11,7 @@ import {OFFICIAL_PLUGIN,OFFICIAL_SKIN,COMMUNITY_SKIN,isAuthorSkin} from '../plug
 import {acquireSkinRelease,readInstalledSkin} from '../plugins/marketplace/skin-release.mjs'
 import {installedDockContributions} from './dock-contributions.mjs'
 import {AUTHOR_SETTINGS_BYTES,validateAuthorSettings} from '../plugins/sdk/author-frontend.mjs'
-import {isDarkPalette,SKIN_COMMUNITY_ARCHIVE_MAX_BYTES} from '../plugins/sdk/skin-contract.mjs'
+import {isDarkPalette,SKIN_ARCHIVE_MAX_BYTES,SKIN_COMMUNITY_ARCHIVE_MAX_BYTES} from '../plugins/sdk/skin-contract.mjs'
 import {canonicalJson,sha256} from '../plugins/sdk/sign.mjs'
 
 const skinReference=(publisher,signingKey,packageId,id)=>'skin:'+sha256(canonicalJson([publisher,signingKey,packageId,id]))
@@ -78,10 +78,11 @@ const OFFICIAL_METADATA={
   },
   'shiqi.skin.ocean':{
     title:'深海极光',
-    summary:'深邃北极深海蓝暗夜底色搭配清澈冰川蓝光点缀，冷冽克制、层次分明，适合高专注工程开发。',
+    summary:'深邃北极海蓝配极光流体壁纸、磨砂玻璃主岛、极光漂移动效与全胶囊圆润窗控，沉浸感十足。',
     overview:[
-      '## 主题特点',
-      '以深海军蓝三级暗色表面构建沉静工作台，辅以高辨识度的极光冰川蓝焦点高光，默认深色优先。',
+      '## 主题特点（Rich Skin v1.1 动态壁纸与形态皮肤）',
+      '- **内置极光波纹矢量壁纸 + 磨砂玻璃浮岛**：自带本地极光流体壁纸图层与半透明毛玻璃主岛，零外网请求即可呈现深海景深。',
+      '- **极光漂移动效 + 胶囊窗控簇**：搭载低功耗 GPU `aurora-drift` 环境极光呼吸动效（开启减少动画时自动静止），并将按钮与顶栏窗控簇统一重塑为圆润胶囊形态。',
     ].join('\n'),
     licenseType:'proprietary',
     license:null,
@@ -91,10 +92,11 @@ const OFFICIAL_METADATA={
   },
   'shiqi.skin.obsidian':{
     title:'曜石霓虹',
-    summary:'黑曜石碳黑暗夜基底融合赛博紫晶霓虹高光，极具现代科技感与终端极客氛围。',
+    summary:'黑曜石赛博网格背景融合霓虹脉冲光效、斜切机甲棱角控件与发光边框主岛，极具未来终端氛围。',
     overview:[
-      '## 主题特点',
-      '采用微带紫调的黑曜石暗色基底搭配电光紫晶主操作色，默认深色优先，最低对比度 ≥ 6.90:1。',
+      '## 主题特点（Rich Skin v1.1 赛博机甲形态皮肤）',
+      '- **赛博网格背景 + 霓虹脉冲动效**：主画布与浮岛呈现精密紫晶赛博网格与底部 `cyber-pulse` 呼吸光晕。',
+      '- **斜切棱角窗控与发光主岛**：全局按钮、顶栏窗控与侧栏采用 `cyber-cut` 45° 机甲斜切多边形轮廓与 `neon-frame` 霓虹描边主岛。',
     ].join('\n'),
     licenseType:'proprietary',
     license:null,
@@ -117,10 +119,11 @@ const OFFICIAL_METADATA={
   },
   'shiqi.skin.sakura':{
     title:'樱粉微光',
-    summary:'轻盈温婉的春樱瓷白浅色与晚樱丝绒深色双模式主题，柔和灵动且保持高对比度清晰阅读。',
+    summary:'自带春樱花瓣微光壁纸、丝绸流光动效、圆润珠点窗控与悬浮玻璃侧栏，轻盈灵动且高对比度清晰可读。',
     overview:[
-      '## 主题特点',
-      '日间春樱薄雾底色配绛梅红强调色，夜间切换为丝绒晚樱暗色，浅/深全模式满足高可读对比度。',
+      '## 主题特点（Rich Skin v1.1 双模式壁纸与圆珠窗控皮肤）',
+      '- **双模式春樱花瓣矢量壁纸**：内置日间春樱瓷白与夜间晚樱丝绒两套专属本地壁纸及遮罩层，兼顾唯美纹理与高对比阅读。',
+      '- **圆珠窗控 + 悬浮侧栏 + 弹跳微交互**：顶栏窗控与侧栏按钮重塑为精致圆珠形态（`orb-dots` + `floating-dock`），悬停自带轻盈微弹反馈。',
     ].join('\n'),
     licenseType:'proprietary',
     license:null,
@@ -245,6 +248,13 @@ function publicCommunityEntry({archiveSignature,catalog,catalogDigest,previous,u
 
 function publicProjection(row,entry){
   const lease=entry.uiActivation?{digest:entry.sha256,activation:entry.uiActivation}:undefined
+  const rawMetaCat=entry.category||OFFICIAL_METADATA[entry.packageId]?.category||''
+  const rawPkgTitle=entry.title||OFFICIAL_METADATA[entry.packageId]?.title||''
+  const withCat=obj=>({
+    ...obj,
+    ...(rawMetaCat?{category:rawMetaCat}:{}),
+    ...(rawPkgTitle?{packageTitle:rawPkgTitle}:{}),
+  })
   if(row.kind==='action'){
     if(!lease)return
     const {effect,...action}=row
@@ -254,15 +264,15 @@ function publicProjection(row,entry){
     row.kind==='conversation-tab'||row.kind==='artifact'||row.kind==='open-file'||
     row.kind==='layout-grant')return
   if(row.delivery===AUTHOR_RUNTIME_DELIVERY){
-    return lease?{...row,lease}:undefined
+    return lease?withCat({...row,lease}):undefined
   }
   if(row.kind==='composer')return lease?{...row,lease}:undefined
   if(row.form||row.actions?.length){
-    if(lease)return {...row,lease}
+    if(lease)return withCat({...row,lease})
     const {form,actions,...text}=row
-    return text
+    return withCat(text)
   }
-  return row
+  return row.kind==='settings'?withCat(row):row
 }
 
 function currentSettings(entry,form){
@@ -430,9 +440,10 @@ export class Marketplace {
     const cachedReleases=includeDirectory?await this.#verifiedCachedReleases(state):undefined
     const cachedSkinReleases=includeDirectory?await this.#verifiedCachedSkinReleases(state.watermark?.skin):undefined
     const plugins=state.community??[]
+    const skins=await this.#publicSkins(plugins.filter(row=>row.delivery===OFFICIAL_SKIN))
     return {revision:state.revision,enabled:state.enabled,installed,previous,marketUiAvailable:Boolean(verified?.uiFiles),
       search:state.enabled&&installed?.search===true,
-      skins:this.#publicSkins(plugins.filter(row=>row.delivery===OFFICIAL_SKIN)),
+      skins,
       officialPlugins:plugins.filter(row=>row.delivery===OFFICIAL_PLUGIN).map(publicCommunityEntry),
       community:plugins.filter(row=>row.delivery!==OFFICIAL_SKIN&&row.delivery!==COMMUNITY_SKIN).map(publicCommunityEntry),
       communitySkins:plugins.filter(row=>row.delivery===COMMUNITY_SKIN).map(publicCommunityEntry),
@@ -445,22 +456,28 @@ export class Marketplace {
         ...(state.watermark?.skin?{cachedSkinReleases:cachedSkinReleases??[]}:{})
       }:{})}
   }
-  #readOfficialSkinWitness(record){
-    try{return readInstalledSkin(record,this.source,this.now())}
+  async #readOfficialSkinWitness(record){
+    let archiveBytes=null,catalogBytes=null
+    if(record?.sha256||record?.catalogDigest){
+      if(!this.archives)throw Error('皮肤签名档案库不可用')
+      if(record.sha256)archiveBytes=await this.archives.read(record.sha256,SKIN_ARCHIVE_MAX_BYTES)
+      if(record.catalogDigest)catalogBytes=await this.archives.read(record.catalogDigest,CATALOG_LIMIT)
+    }
+    try{return readInstalledSkin(record,this.source,this.now(),archiveBytes,catalogBytes)}
     catch(err){
-      if(this.skinSource)return readInstalledSkin(record,this.skinSource,this.now())
+      if(this.skinSource)return readInstalledSkin(record,this.skinSource,this.now(),archiveBytes,catalogBytes)
       throw err
     }
   }
-  #publicSkins(records){
+  async #publicSkins(records){
     const skins=[]
     for(const record of records){
       try{
-        const {release,skin}=this.#readOfficialSkinWitness(record)
+        const {release,skin}=await this.#readOfficialSkinWitness(record)
         const meta=projectOfficialRelease(record.releaseId,release)
         let previousVersion
         if(record.previous){
-          try{previousVersion=this.#readOfficialSkinWitness(record.previous).release.version}
+          try{previousVersion=(await this.#readOfficialSkinWitness(record.previous)).release.version}
           catch{/* Keep the verified current skin available. */}
         }
         skins.push({...meta,title:skin.name,enabled:record.enabled,previousVersion})
@@ -477,7 +494,7 @@ export class Marketplace {
       if(!record.enabled)continue
       if(record.delivery===OFFICIAL_SKIN){
         try{
-          const {release,skin}=this.#readOfficialSkinWitness(record)
+          const {release,skin}=await this.#readOfficialSkinWitness(record)
           const defaultScheme=record.packageId.endsWith('.night')||
             (isDarkPalette(skin.light)&&isDarkPalette(skin.dark))?'dark':'light'
           out.push({
@@ -491,6 +508,8 @@ export class Marketplace {
             defaultScheme,
             light:skin.light,
             dark:skin.dark,
+            ...(skin.style?{style:skin.style}:{}),
+            ...(skin.wallpapers?{wallpapers:skin.wallpapers}:{}),
           })
         }catch{/* Corrupt or expired witness cannot supply an active skin. */}
       }else if(record.delivery===COMMUNITY_SKIN&&this.archives){
@@ -511,6 +530,8 @@ export class Marketplace {
               defaultScheme,
               light:skin.light,
               dark:skin.dark,
+              ...(skin.style?{style:skin.style}:{}),
+              ...(skin.wallpapers?{wallpapers:skin.wallpapers}:{}),
             })
           }
         }catch{/* Tampered or unreadable community skin is automatically withdrawn. */}
@@ -531,6 +552,8 @@ export class Marketplace {
               defaultScheme,
               light:row.light,
               dark:row.dark,
+              ...(row.style?{style:row.style}:{}),
+              ...(row.wallpapers?{wallpapers:row.wallpapers}:{}),
             })
           }
         }catch{/* Invalid author declaration is automatically withdrawn. */}
@@ -811,10 +834,10 @@ export class Marketplace {
       plugin:releaseMeta,
     }
   }
-  #prepareSkin(action,releaseId,release,activeCatalog,fromDedicatedSkinCatalog,state,view){
+  async #prepareSkin(action,releaseId,release,activeCatalog,fromDedicatedSkinCatalog,state,view){
     const packageId=release?.packageId??releaseId
     const current=state.community?.find(record=>record.packageId===packageId&&record.delivery===OFFICIAL_SKIN)
-    const installed=current?this.#readOfficialSkinWitness(current).release:undefined
+    const installed=current?(await this.#readOfficialSkinWitness(current)).release:undefined
     let next=installed
     if(action==='install'){
       if(!release||!activeCatalog||this.now()>=activeCatalog.expires)throw Error('skin release unavailable')
@@ -826,7 +849,7 @@ export class Marketplace {
       throw Error('skin is not installed')
     }else if(action==='rollback'){
       if(!current.previous)throw Error('no verified skin rollback')
-      next=this.#readOfficialSkinWitness(current.previous).release
+      next=(await this.#readOfficialSkinWitness(current.previous)).release
       if(next.signingKey!==installed.signingKey||next.authorPublisher!==installed.authorPublisher||
         compareVersions(next.version,installed.version)>=0)throw Error('skin rollback identity changed')
     }else if(action==='uninstall'){
@@ -834,6 +857,7 @@ export class Marketplace {
     }else if(action!==(current.enabled?'disable':'enable')){
       throw Error('invalid skin lifecycle action')
     }
+    if(view!==this.#view)throw Error('market view closed')
     const id=randomUUID()
     this.#plan={id,scope:'skin',action,releaseId,packageId,catalog:activeCatalog,fromDedicatedSkinCatalog,view,
       revision:state.revision,expires:this.now()+60000}
@@ -842,7 +866,7 @@ export class Marketplace {
       plugin:next?projectOfficialRelease(next.packageId+'@'+next.version,next):null}
   }
 
-  async #commitSkin(plan,state){
+  async #commitSkin(plan,state,obsolete=[],onStaged=()=>{}){
     const records=[...(state.community??[])]
     const index=records.findIndex(record=>record.packageId===plan.packageId&&record.delivery===OFFICIAL_SKIN)
     const current=records[index]
@@ -861,21 +885,37 @@ export class Marketplace {
       report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
       const installedAt=this.now()
       if(installedAt>=catalog.expires)throw Error('catalog expired during skin install')
+      let storageFields
+      if(this.archives){
+        if(await this.archives.put(release.packageSha256,archive))onStaged(release.packageSha256)
+        if(await this.archives.put(catalog.hash,catalog.bytes))onStaged(catalog.hash)
+        storageFields={sha256:release.packageSha256,catalogDigest:catalog.hash}
+      }else{
+        storageFields={catalog:catalog.bytes.toString('base64'),archive:archive.toString('base64')}
+      }
       const record={packageId:plan.packageId,version:release.version,signingKey:release.signingKey,
         sourceUrl:release.source,licenseType:'proprietary',requestedPermissions:[],delivery:OFFICIAL_SKIN,
-        releaseId:plan.releaseId,catalog:catalog.bytes.toString('base64'),archive:archive.toString('base64'),
+        releaseId:plan.releaseId,...storageFields,
         signature:signature.toString('base64'),installedAt,enabled:current?.enabled??true}
       if(current){
+        if(current.previous?.sha256)obsolete.push(current.previous.sha256)
+        if(current.previous?.catalogDigest)obsolete.push(current.previous.catalogDigest)
         const {previous,...witness}=current
         records[index]={...record,previous:witness}
       }else records.push(record)
     }else if(plan.action==='rollback'){
-      this.#readOfficialSkinWitness(current.previous)
+      await this.#readOfficialSkinWitness(current.previous)
+      if(current.sha256)obsolete.push(current.sha256)
+      if(current.catalogDigest)obsolete.push(current.catalogDigest)
       records[index]={...current.previous,enabled:current.enabled}
     }else if(plan.action==='uninstall'){
+      if(current.sha256)obsolete.push(current.sha256)
+      if(current.catalogDigest)obsolete.push(current.catalogDigest)
+      if(current.previous?.sha256)obsolete.push(current.previous.sha256)
+      if(current.previous?.catalogDigest)obsolete.push(current.previous.catalogDigest)
       records.splice(index,1)
     }else{
-      if(plan.action==='enable')this.#readOfficialSkinWitness(current)
+      if(plan.action==='enable')await this.#readOfficialSkinWitness(current)
       records[index]={...current,enabled:plan.action==='enable'}
     }
     return records
@@ -1115,7 +1155,7 @@ export class Marketplace {
       if(state.revision!==plan.revision)throw Error('plugin state changed')
       let next={...state,revision:state.revision+1}
       if(plan.scope==='skin'){
-        next={...next,community:await this.#commitSkin(plan,state)}
+        next={...next,community:await this.#commitSkin(plan,state,obsolete,digest=>{stagedDigests.push(digest)})}
       }else if(plan.scope==='official-plugin'){
         next={...next,community:await this.#commitOfficialPlugin(plan,state,obsolete,digest=>{stagedDigests.push(digest)})}
       }else if(plan.scope==='community'){

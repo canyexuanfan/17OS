@@ -35,12 +35,19 @@ function validCommunityList(list){
   return true
 }
 
+const SHA256_DIGEST=/^sha256:[a-f0-9]{64}$/
+
 function validSkinWitness(row){
-  return row&&typeof row==='object'&&!Array.isArray(row)&&row.delivery===OFFICIAL_SKIN&&
-    typeof row.releaseId==='string'&&typeof row.version==='string'&&row.releaseId.length<=150&&
-    row.releaseId===row.packageId+'@'+row.version&&
-    Number.isSafeInteger(row.installedAt)&&row.installedAt>=0&&
-    ['catalog','archive','signature'].every(field=>typeof row[field]==='string'&&row[field].length>0)
+  if(!row||typeof row!=='object'||Array.isArray(row)||row.delivery!==OFFICIAL_SKIN||
+    typeof row.releaseId!=='string'||typeof row.version!=='string'||row.releaseId.length>150||
+    row.releaseId!==row.packageId+'@'+row.version||
+    !Number.isSafeInteger(row.installedAt)||row.installedAt<0||
+    typeof row.signature!=='string'||row.signature.length===0)return false
+  const hasInline=typeof row.catalog==='string'&&row.catalog.length>0&&
+    typeof row.archive==='string'&&row.archive.length>0
+  const hasCas=typeof row.catalogDigest==='string'&&SHA256_DIGEST.test(row.catalogDigest)&&
+    typeof row.sha256==='string'&&SHA256_DIGEST.test(row.sha256)
+  return hasInline||hasCas
 }
 
 export function parseControlState(bytes){

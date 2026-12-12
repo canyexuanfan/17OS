@@ -79,7 +79,58 @@ const MARKET_LOCALE_ZH_CN=Object.freeze({
   'action.uninstallOfficialSkinTip':'卸载此官方皮肤；若当前正在使用将自动恢复系统默认宣纸暖白',
   'action.uninstallCommunitySkinTip':'卸载此第三方皮肤；若当前正在使用将自动恢复系统默认宣纸暖白',
   'error.networkDisconnected':'网络连接或 TLS 握手中断，请检查网络或代理设置后重试。',
+  'cat.barLabel':'功能分类：',
+  'cat.barAria':'按插件功能类型筛选',
+  'cat.all':'全部类型',
+  'cat.allTip':'显示全部功能类型的插件',
+  'cat.essentials':'基础必备',
+  'cat.essentialsTip':'筛选新手入门与日常 AI 协作最基础必备的核心插件（对话、Git 与跨系统基础运行环境）',
+  'cat.conversation':'对话与会话',
+  'cat.conversationTip':'筛选统一首页对话输入、多项目会话目录与上下文管理插件',
+  'cat.agent':'Agent 核心',
+  'cat.agentTip':'筛选 Claude Code、Codex、内置核心及多模型接入插件',
+  'cat.runtime':'运行环境',
+  'cat.runtimeTip':'筛选 Node.js、Git / Bash 等跨平台免管理员自动静默补齐的基础运行环境插件',
+  'cat.devtools':'开发与创作',
+  'cat.devtoolsTip':'筛选 Git 版本管理、终端、文件回退与可视化创作面板插件',
+  'cat.presets':'预设与效率',
+  'cat.presetsTip':'筛选工作台布局预设、扩展管理、记忆知识库与效率工具插件',
+  'badge.essential':'基础必备',
+  'badge.essentialTip':'新手入门与日常 AI 协作推荐的基础必备插件',
+  'dl.starting':'准备下载{ver}…',
+  'dl.downloading':'正在下载{ver}…',
+  'dl.retrying':'正在切换镜像源重试…',
+  'dl.verifying':'正在核验 Ed25519 签名…',
+  'dl.completed':'核验通过，正在启用…',
+  'dl.inspecting':'正在下载并核验签名包…',
 })
+
+const PLUGIN_CATEGORY_CHOICES=Object.freeze([
+  Object.freeze({id:'all',labelKey:'cat.all',tipKey:'cat.allTip',essential:false}),
+  Object.freeze({id:'essentials',labelKey:'cat.essentials',tipKey:'cat.essentialsTip',essential:true}),
+  Object.freeze({id:'conversation',labelKey:'cat.conversation',tipKey:'cat.conversationTip',essential:false}),
+  Object.freeze({id:'agent',labelKey:'cat.agent',tipKey:'cat.agentTip',essential:false}),
+  Object.freeze({id:'runtime',labelKey:'cat.runtime',tipKey:'cat.runtimeTip',essential:false}),
+  Object.freeze({id:'devtools',labelKey:'cat.devtools',tipKey:'cat.devtoolsTip',essential:false}),
+  Object.freeze({id:'presets',labelKey:'cat.presets',tipKey:'cat.presetsTip',essential:false}),
+])
+
+const VALID_CATEGORY_IDS=new Set(PLUGIN_CATEGORY_CHOICES.map(c=>c.id))
+
+const ESSENTIAL_PLUGIN_IDS=new Set([
+  'shiqi.conversation',
+  'shiqi.sessions',
+  'shiqi.env.node',
+  'shiqi.env.git',
+  'shiqi.git',
+])
+
+function formatTransferBytes(bytes){
+  const n=Number(bytes)||0
+  if(n>=1024*1024)return (n/(1024*1024)).toFixed(2)+' MiB'
+  if(n>=1024)return (n/1024).toFixed(1)+' KiB'
+  return Math.max(0,Math.round(n))+' B'
+}
 
 function marketText(key,vars=null){
   const raw=MARKET_LOCALE_ZH_CN[key]??key
@@ -212,33 +263,113 @@ const OFFICIAL_SKIN_PRESETS=Object.freeze({
 
 const OFFICIAL_PLUGIN_PRESETS=Object.freeze({
   'shiqi.conversation':{
-    title:'对话插件',
-    summary:'融入统一首页的 1v1 极简与多核对话入口，内置可替换 Agent 核心插槽与 cc-switch 式独立模型选择插槽。',
+    title:'对话工作台',
+    summary:'融入统一首页的 1v1 极简与多核对话入口，内置按需挂载的 Agent 核心插槽与独立模型选择插槽，可与右侧/底部分栏同屏协作。',
     overview:[
       '## 功能简介',
-      '对话插件直接融入十七°OS 统一首页主舞台，单独安装即可获得 GrokBot 式极简 1v1 对话框与本地草稿自动持久化；与对话管理插件、任意 Agent 核心插件及多模型池插件完全解耦协同。',
+      '对话工作台直接融入十七°OS 统一首页主舞台，单独安装即可获得极简清爽的首页对话框与本地草稿自动持久化；与对话管理插件、任意 Agent 核心插件及首页分栏面板完全解耦协同。',
       '## 主要特性',
-      '- **统一首页原生融合**：保留首页居中品牌与双语标语，零重复页面拆分，跟随全部 31 项主题皮肤变量实时换色。',
-      '- **Agent 核心与模型选择解耦**：原生提供 Agent 核心选择胶囊与模型选择胶囊，优先读取本机已连接 Agent 核心（如 Claude Code、Codex）自带模型，无需绑定独立模型管理插件。',
+      '- **统一首页与多栏同屏并排**：保留首页居中品牌与双语标语，零重复页面拆分，支持与右侧/底部 Git 等辅助面板同屏并排协作，跟随全部 31 项主题皮肤变量实时换色。',
+      '- **Agent 核心与模型选择解耦**：未安装 Agent 核心时零空壳组件残留；装入核心后自动读取本机 Agent（如 Claude Code、Codex）自带模型并显式透传参数。',
       '- **独立进程与隔离存储**：后端运行于受控 `stdio` 独立工作进程，草稿与消息原子落盘于插件专属数据目录，停用后立即退回纯空壳首页。',
     ].join('\n'),
-    category:'核心工作台',
+    category:'对话与会话',
+    categoryGroup:'conversation',
+    essential:true,
     iconPath:'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z',
   },
   'shiqi.sessions':{
-    title:'对话管理插件',
-    summary:'与对话插件完全物理隔离的项目工作区与多会话目录管理插件，支持置顶、重命名、分支会话、归档恢复与 Markdown 导出。',
+    title:'对话管理',
+    summary:'与对话工作台完全物理隔离的多项目工作区与会话目录插件，激活顶栏 [◧] 首页左栏，支持置顶、分支、归档恢复与万级会话检索。',
     overview:[
       '## 功能简介',
-      '对话管理插件提供多项目工作区与历史会话全生命周期管理。与对话插件同时启用时，自动通过跨插件能力总线激活左侧可收展（`Ctrl+B`）项目会话树；同时自带独立「对话管理」中心面板。',
+      '对话管理提供多项目工作区与历史会话全生命周期管理。启用后自动激活宿主顶栏右上角 `[◧]` 空间槽位开关（实心/空心双态指示），并自带独立「对话管理」中心面板。',
       '## 主要特性',
       '- **完全物理与进程解耦**：零跨插件内部代码引用、独立 `stdio` 工作进程与独立原子 JSON 存储，单独安装亦可直接打开「对话管理」面板管理与导出历史记录。',
       '- **万级会话游标检索**：后端完成分页过滤、全文检索、置顶分组、待处理聚合、会话分叉与归档恢复，交互延迟 P95 < 100ms。',
     ].join('\n'),
-    category:'会话与工作区',
+    category:'对话与会话',
+    categoryGroup:'conversation',
+    essential:true,
     iconPath:'M3 6h18M3 12h12M3 18h15M19 11l2 2-2 2',
   },
+  'shiqi.env.node':{
+    title:'Node.js 基础环境',
+    summary:'跨平台（Windows / macOS / Linux）自动检测本机 Node.js / npm，缺失时后台多源镜像免管理员自动静默补齐官方便携版。',
+    overview:[
+      '## 功能简介',
+      '为 Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode 及各类 `npx` MCP 服务提供开箱即用的底层 Node.js 与 npm 运行时支撑。',
+      '## 主要特性',
+      '- **全平台深度探测**：自动扫描系统 PATH、Homebrew、nvm、fnm、Volta、mise、Scoop 等路径，图形界面冷启动不漏检；本机已有 `>= v18` 时直接零下载复用。',
+      '- **缺失即多源自动静默补齐**：机器未安装时零弹窗打断，后台自动从国内多源镜像（npmmirror / 华为云 / 腾讯云 / 清华 TUNA / 官方源自动故障回退）流式下载官方便携版，强校验 `SHASUMS256` 后解压至十七°OS 数据目录（不写 C 盘、不改系统环境变量）。',
+    ].join('\n'),
+    category:'运行环境',
+    categoryGroup:'runtime',
+    essential:true,
+    iconPath:'M12 2l8.5 4.9v10.2L12 22l-8.5-4.9V6.9L12 2zm0 5.2v9.6m-4.2-7.2L12 12l4.2-2.4',
+  },
+  'shiqi.env.git':{
+    title:'Git 基础环境',
+    summary:'跨平台自动识别与多源镜像免管理员静默部署便携版 Git 及 Git Bash（自动排除 macOS Xcode 系统弹窗桩与 Windows WSL 空壳）。',
+    overview:[
+      '## 功能简介',
+      '为 Git 版本管理面板及 Claude Code（`CLAUDE_CODE_GIT_BASH_PATH`）、Codex 等全部 Agent CLI 提供可靠的跨系统 Git 与 POSIX Bash 环境。',
+      '## 主要特性',
+      '- **零弹窗安全探测**：自动跳过未装 Xcode CLT 时的 macOS `/usr/bin/git` 系统弹窗桩与 Windows `System32\\bash.exe` WSL 空壳，杜绝误触系统安装弹窗。',
+      '- **六端便携包多源自动补齐**：检测到缺失时后台自动从国内高速镜像与官方源回退下载并强校验 SHA-256（Windows 部署含完整 Git Bash 的 PortableGit，macOS / Linux 部署自包含可重定位 Git 与 CA 证书）。',
+    ].join('\n'),
+    category:'运行环境',
+    categoryGroup:'runtime',
+    essential:true,
+    iconPath:'M15 3l6 6-12 12-6-6L15 3zm-2.5 2.5l6 6M9 12a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm6 3a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
+  },
+  'shiqi.git':{
+    title:'Git 版本管理',
+    summary:'首页内嵌可视化 Git 工作台面板：通过顶栏 [◨] / [⬓] 与对话同屏并排查看双域变更、双列行号 Diff、贝塞尔分支图谱与 Worktree。',
+    overview:[
+      '## 功能简介',
+      '专为 AI 辅助研发打造的首页分栏 Git 版本管理面板。安装后点击顶栏右上角 `[◨]` 右栏或 `[⬓]` 底栏即可在空面板选择器中一键打开，与首页对话同屏并排协作，也可点击 `[⤢]` 扩大化铺满整个首页。',
+      '## 主要特性',
+      '- **暂存区/工作区双域变更与双列行号 Diff**：精细展示单文件 Unified Diff、二次点击防误触放弃修改及快捷 Commit / Amend。',
+      '- **三次贝塞尔提交分支图谱与多 Agent Worktree**：内置 SVG 分支合并拓扑图、Stash 贮藏及 `GIT_LFS_SKIP_SMUDGE=1` 轻量隔离 Worktree 创建；搭配 `Git 基础环境` 在裸机亦可零配置使用。',
+    ].join('\n'),
+    category:'开发与创作',
+    categoryGroup:'devtools',
+    essential:true,
+    iconPath:'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
+  },
 })
+
+function isEssentialPlugin(pkgId,item=null){
+  if(ESSENTIAL_PLUGIN_IDS.has(pkgId))return true
+  if(OFFICIAL_PLUGIN_PRESETS[pkgId]?.essential)return true
+  return Boolean(item?.essential||String(item?.category??'').includes('基础必备'))
+}
+
+function matchesPluginCategory(pkgId,rawCategory,activeCat){
+  if(!activeCat||activeCat==='all')return true
+  if(activeCat==='essentials')return isEssentialPlugin(pkgId,{category:rawCategory})
+  const presetGroup=OFFICIAL_PLUGIN_PRESETS[pkgId]?.categoryGroup
+  if(presetGroup)return presetGroup===activeCat
+  const cat=String(rawCategory||'').toLowerCase()
+  const id=String(pkgId||'').toLowerCase()
+  if(activeCat==='conversation'){
+    return cat.includes('对话')||cat.includes('会话')||id.includes('conversation')||id.includes('session')||id.includes('context')||id.includes('trace')||id.includes('usage')
+  }
+  if(activeCat==='agent'){
+    return cat.includes('agent')||cat.includes('模型')||cat.includes('核心')&&!id.includes('marketplace')||id.includes('harness')||id.includes('agent')||id.includes('model')||id.includes('credential')
+  }
+  if(activeCat==='runtime'){
+    return cat.includes('运行环境')||cat.includes('环境')||id.startsWith('shiqi.env.')||id.includes('.env.')
+  }
+  if(activeCat==='devtools'){
+    return cat.includes('开发')||cat.includes('创作')||cat.includes('git')||cat.includes('终端')||id.includes('git')||id.includes('terminal')||id.includes('ide')||id.includes('create')||id.includes('checkpoint')
+  }
+  if(activeCat==='presets'){
+    return cat.includes('预设')||cat.includes('效率')||cat.includes('核心扩展')||id==='shiqi.marketplace'||id.includes('preset')||id.includes('memory')||id.includes('cron')
+  }
+  return true
+}
 
 function ensureMarketStylesheet(styleUrl){
   const href=styleUrl||'market.css'
@@ -291,6 +422,9 @@ export function createMarketController({
   let licenseFilter=(initialState&&['all','open-source','proprietary','official','community'].includes(initialState.licenseFilter))
     ?initialState.licenseFilter
     :'all'
+  let categoryFilter=(initialState&&typeof initialState.categoryFilter==='string'&&VALID_CATEGORY_IDS.has(initialState.categoryFilter))
+    ?initialState.categoryFilter
+    :'all'
   let query=(initialState&&typeof initialState.query==='string')?initialState.query.slice(0,120):''
   let officialMatchedIds=null
   let urlDrawerOpen=Boolean(initialState?.urlDrawerOpen)
@@ -314,6 +448,105 @@ export function createMarketController({
   let scrollSyncTimer=0
   let searchCleanup=()=>{}
   let detailKeyCleanup=()=>{}
+  const activeDownloads=new Map()
+  const progressBindings=new Set()
+
+  function formatDownloadProgress(progress){
+    const verSuffix=progress?.version?` v${progress.version}`:''
+    const phase=progress?.phase||'downloading'
+    const phaseText=phase==='starting'
+      ?marketText('dl.starting',{ver:verSuffix})
+      :phase==='retrying'
+        ?marketText('dl.retrying')
+        :phase==='verifying'
+          ?marketText('dl.verifying')
+          :phase==='completed'
+            ?marketText('dl.completed')
+            :progress?.packageId==='community'
+              ?marketText('dl.inspecting')
+              :marketText('dl.downloading',{ver:verSuffix})
+    const done=Math.max(0,Number(progress?.downloadedBytes)||0)
+    const total=Math.max(0,Number(progress?.totalBytes)||0)
+    const pct=Number.isFinite(progress?.percent)&&progress.percent!==null
+      ?Math.max(0,Math.min(100,Math.round(progress.percent)))
+      :(total>0?Math.min(100,Math.round((done/total)*100)):null)
+    const speed=Number(progress?.speedBps)>0?`${formatTransferBytes(progress.speedBps)}/s`:''
+    const statsParts=[]
+    if(total>0)statsParts.push(`${formatTransferBytes(done)} / ${formatTransferBytes(total)}`)
+    else if(done>0)statsParts.push(formatTransferBytes(done))
+    if(pct!==null)statsParts.push(`${pct}%`)
+    if(speed)statsParts.push(speed)
+    const statsText=statsParts.join(' · ')
+    return {phaseText,statsText,pct,tooltip:[phaseText,statsText].filter(Boolean).join(' · ')}
+  }
+
+  function createDownloadProgressWidget(targetPkgId,{compact=false}={}){
+    const box=el('div',undefined,'market-download-progress'+(compact?' is-compact':''))
+    box.setAttribute('role','status')
+    box.dataset.downloadPkg=targetPkgId
+    const head=el('div',undefined,'market-download-head')
+    const phaseNode=el('span','','market-download-phase')
+    const statsNode=el('span','','market-download-stats')
+    head.append(phaseNode,statsNode)
+    const bar=el('progress',undefined,'market-download-bar')
+    bar.max=100
+    bar.value=0
+    box.append(head,bar)
+
+    const update=(progress)=>{
+      if(!progress){
+        box.hidden=true
+        return
+      }
+      const {phaseText,statsText,pct,tooltip}=formatDownloadProgress(progress)
+      phaseNode.textContent=phaseText
+      statsNode.textContent=statsText
+      if(pct!==null){
+        bar.max=100
+        bar.value=pct
+      }else{
+        bar.removeAttribute('value')
+      }
+      box.title=tooltip
+      box.hidden=false
+    }
+
+    const cur=activeDownloads.get(targetPkgId)
+    update(cur||null)
+    const binding={pkgId:targetPkgId,box,update}
+    progressBindings.add(binding)
+    return {box,update,dispose:()=>progressBindings.delete(binding)}
+  }
+
+  function notifyProgressBindings(pkgId,progress){
+    for(const b of [...progressBindings]){
+      if(!b.box.isConnected&&b.pkgId!==pkgId){
+        progressBindings.delete(b)
+        continue
+      }
+      if(b.pkgId===pkgId){
+        b.update(progress)
+      }
+    }
+  }
+
+  const unsubDownloadProgress=bridge?.onDownloadProgress?.(progress=>{
+    if(!progress||typeof progress.packageId!=='string')return
+    const pkgId=progress.packageId
+    if(progress.phase==='completed'){
+      activeDownloads.set(pkgId,progress)
+      notifyProgressBindings(pkgId,progress)
+      setTimeout(()=>{
+        if(activeDownloads.get(pkgId)===progress){
+          activeDownloads.delete(pkgId)
+          notifyProgressBindings(pkgId,null)
+        }
+      },650)
+    }else{
+      activeDownloads.set(pkgId,progress)
+      notifyProgressBindings(pkgId,progress)
+    }
+  })??null
 
   function captureViewState(){
     return {
@@ -322,6 +555,7 @@ export function createMarketController({
       skinTab:sessionSkinTab,
       tab,
       licenseFilter,
+      categoryFilter,
       query,
       urlDrawerOpen,
       pendingUrl,
@@ -376,6 +610,9 @@ export function createMarketController({
     searchCleanup=()=>{}
     detailKeyCleanup()
     detailKeyCleanup=()=>{}
+    for(const b of [...progressBindings]){
+      if(!b.box.isConnected)progressBindings.delete(b)
+    }
     area.querySelector('.market-modal-backdrop')?.remove()
   }
 
@@ -764,6 +1001,7 @@ export function createMarketController({
         packageId:item.packageId,
         title:preset?.title||latest?.title||item.title||item.packageId,
         summary:preset?.summary||latest?.summary||item.summary||'十七°OS 官方签名功能插件。',
+        category:preset?.category||latest?.category||item.category||'官方插件',
         version:item.version,
         latestVersion:latest?.version??item.version,
         latestReleaseId:latest?.id??item.releaseId??null,
@@ -787,6 +1025,7 @@ export function createMarketController({
         packageId:item.packageId,
         title:preset?.title||merged.title||item.packageId,
         summary:preset?.summary||merged.summary||'已安装的第三方签名插件。',
+        category:preset?.category||merged.category||item.category||'第三方插件',
         version:item.version,
         listing:merged.listing??null,
         enabled:item.enabled!==false,
@@ -1124,11 +1363,45 @@ export function createMarketController({
       })
 
       row.append(input,inspectBtn)
+      const drawerProgress=createDownloadProgressWidget('community')
       const hint=el('p',skinMode
         ?'皮肤包仅允许包含纯色彩令牌，系统会自动校验文字对比度并拦截任何系统权限申请。'
         :'首次安装会自动记住开发者签名公钥；后续更新时会自动核对同一开发者签名，防止被篡改。','market-url-hint')
-      drawer.append(lbl,row,hint)
+      drawer.append(lbl,row,drawerProgress.box,hint)
       root.append(drawer)
+    }
+
+    // 3.5 Functional Category Filter Pills (Plugin Market Mode: Orthogonal to License / Origin Filter)
+    if(!skinMode){
+      const catBar=el('div',undefined,'market-category-bar')
+      catBar.setAttribute('role','group')
+      catBar.setAttribute('aria-label',marketText('cat.barAria'))
+      catBar.append(el('span',marketText('cat.barLabel'),'market-category-label'))
+      const activeCat=VALID_CATEGORY_IDS.has(categoryFilter)?categoryFilter:'all'
+      for(const choice of PLUGIN_CATEGORY_CHOICES){
+        const isCurrent=activeCat===choice.id
+        const cls='market-cat-pill'+(choice.essential?' is-essential':'')+(isCurrent?' is-active':'')
+        const catBtn=button('',()=>{
+          if(categoryFilter===choice.id)return
+          categoryFilter=choice.id
+          render()
+        },marketText(choice.tipKey))
+        catBtn.className=cls
+        catBtn.setAttribute('aria-pressed',String(isCurrent))
+        if(choice.essential){
+          const ns='http://www.w3.org/2000/svg'
+          const svg=document.createElementNS(ns,'svg')
+          svg.setAttribute('aria-hidden','true')
+          svg.setAttribute('viewBox','0 0 24 24')
+          const p=document.createElementNS(ns,'path')
+          p.setAttribute('d','M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6-5.4-3-5.4 3 1.2-6L3.3 9.3l6.1-.7L12 3z')
+          svg.append(p)
+          catBtn.append(svg)
+        }
+        catBtn.append(el('span',marketText(choice.labelKey)))
+        catBar.append(catBtn)
+      }
+      root.append(catBar)
     }
 
     // 4. Filter Pills + Search Input
@@ -1306,6 +1579,7 @@ export function createMarketController({
     const filtered=items.filter(item=>{
       if(originFilter==='official'&&item.scope!=='official')return false
       if(originFilter==='community'&&item.scope!=='community')return false
+      if(!matchesPluginCategory(item.packageId,item.category,categoryFilter))return false
       return matchesLocalQuery([item.packageId,item.title,item.summary,item.publisherLabel],query)
     })
 
@@ -1407,7 +1681,8 @@ export function createMarketController({
 
       const detailBtn=button('详情 →',()=>openDetail(item.scope,item.packageId),'查看详细介绍、版本回退或移除插件')
       detailBtn.className='btn-sm btn-ghost-detail'
-      actions.append(primaryGroup,detailBtn)
+      const cardProgress=createDownloadProgressWidget(item.packageId,{compact:true})
+      actions.append(primaryGroup,cardProgress.box,detailBtn)
 
       card.append(upper,actions)
       grid.append(card)
@@ -1544,10 +1819,12 @@ export function createMarketController({
 
   function renderOfficialCards(grid,groups,state,activeLicenseFilter){
     const itemNoun=noun()
+    const skinMode=isSkinMode()
     let renderedCount=0
     for(const [pkgId,versions] of groups.entries()){
       const latest=versions[0]
       if(activeLicenseFilter!=='all'&&latest.licenseType!==activeLicenseFilter)continue
+      if(!skinMode&&!matchesPluginCategory(pkgId,latest.category,categoryFilter))continue
       if(officialMatchedIds&&!officialMatchedIds.has(pkgId))continue
       if(!officialMatchedIds&&!matchesLocalQuery([pkgId,latest.title,latest.summary,latest.publisher],query))continue
 
@@ -1579,6 +1856,11 @@ export function createMarketController({
           buildLicenseBadge(latest.licenseType,latest.license),
           el('span',latest.category||('官方'+itemNoun),'badge-pill badge-category'),
         )
+        if(!skinMode&&isEssentialPlugin(pkgId,latest)){
+          const essBadge=el('span',marketText('badge.essential'),'badge-pill badge-essential')
+          essBadge.title=marketText('badge.essentialTip')
+          badges.append(essBadge)
+        }
         if(installedVer){
           if(isUsingSkin){
             badges.append(el('span',marketText('skin.activeBadge'),'badge-pill badge-active-use'))
@@ -1659,14 +1941,15 @@ export function createMarketController({
         ()=>openDetail(isBuiltinWarm?'builtin':'official',isBuiltinWarm?'default':pkgId),
         '查看详细介绍与版本信息')
       detailBtn.className='btn-sm btn-ghost-detail'
-      actions.append(primaryGroup,detailBtn)
+      const cardProgress=createDownloadProgressWidget(pkgId,{compact:true})
+      actions.append(primaryGroup,cardProgress.box,detailBtn)
 
       card.append(upper,actions)
       grid.append(card)
     }
 
     if(renderedCount===0){
-      if(syncingRemote&&!query&&activeLicenseFilter==='all'){
+      if(syncingRemote&&!query&&activeLicenseFilter==='all'&&categoryFilter==='all'){
         grid.replaceChildren(buildSkeletonCards(3))
       }else{
         grid.replaceChildren(el('div',`没有匹配的官方${itemNoun}。`,'market-empty'))
@@ -1676,8 +1959,10 @@ export function createMarketController({
 
   function renderCommunityCards(grid,list,activeLicenseFilter){
     const itemNoun=noun()
+    const skinMode=isSkinMode()
     const filtered=list.filter(item=>{
       if(activeLicenseFilter!=='all'&&item.licenseType!==activeLicenseFilter)return false
+      if(!skinMode&&!matchesPluginCategory(item.packageId,item.category,categoryFilter))return false
       return matchesLocalQuery([item.packageId,item.title,item.summary,item.publisher,item.publisherName],query)
     })
 
@@ -1761,7 +2046,8 @@ export function createMarketController({
 
       const detailBtn=button('详情 →',()=>openDetail('community',item.packageId),`查看${itemNoun}详情与版本管理`)
       detailBtn.className='btn-sm btn-ghost-detail'
-      actions.append(primaryGroup,detailBtn)
+      const cardProgress=createDownloadProgressWidget(item.packageId,{compact:true})
+      actions.append(primaryGroup,cardProgress.box,detailBtn)
 
       card.append(upper,actions)
       grid.append(card)
@@ -2504,13 +2790,28 @@ export function createMarketController({
       body.append(permWrap)
     }
 
+    const isDownloadAction=plan.action==='install'||plan.action==='upgrade'
+    const modalProgress=isDownloadAction?createDownloadProgressWidget(plan.packageId):null
+    if(modalProgress)body.append(modalProgress.box)
+
     const confirmBtn=button('确认'+actionLabel,async()=>{
       confirmBtn.disabled=true
       applyingPlan=true
       emitStateChange()
+      if(modalProgress&&!activeDownloads.has(plan.packageId)){
+        modalProgress.update({
+          packageId:plan.packageId,
+          version:plan.after||null,
+          phase:'starting',
+          downloadedBytes:0,
+          totalBytes:0,
+          percent:0,
+        })
+      }
       try{
         const nextStatus=await bridge.apply(plan.id)
         await refreshVerifiedSkins()
+        modalProgress?.dispose()
         backdrop.remove()
         platform.record(`${marketTitle()}：${plan.packageId} ${actionLabel}完成`+(plan.after?' · v'+plan.after:''))
         if(!isActiveView())return
@@ -2526,6 +2827,7 @@ export function createMarketController({
         },false)
         render()
       }catch(e){
+        modalProgress?.update(null)
         body.append(message('操作未完成：'+cleanErrorMessage(e),true))
       }finally{
         applyingPlan=false
@@ -2615,6 +2917,9 @@ export function createMarketController({
     dispose(){
       if(scrollSyncTimer){clearTimeout(scrollSyncTimer);scrollSyncTimer=0}
       area?.removeEventListener?.('scroll',onAreaScroll)
+      try{unsubDownloadProgress?.()}catch{}
+      progressBindings.clear()
+      activeDownloads.clear()
       cleanup()
       selectedDetail=null
       historyOpen=false
