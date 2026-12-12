@@ -68,11 +68,7 @@ export const SHELL_LOCALE_ZH_CN=Object.freeze({
   'settings.group.security':'安全与策略',
   'settings.group.extensions':'扩展插件',
   'settings.navSingleTip':'{label}（{item}）',
-  'settings.navMergedTip':'{label}（已合并 {count} 项同类设置：{items}）',
-  'settings.mergedDesc':'此标签页已自动聚合 {count} 款同类型已启用插件的配置，新安装的同类插件将直接在此页追加。',
-  'settings.mergedAll':'全部展开 ({count})',
-  'settings.mergedAllTip':'在同一页面完整展开本分类下全部已安装插件的设置内容',
-  'settings.mergedFocusTip':'仅查看「{title}」的设置区块',
+  'settings.navMergedTip':'{label}（{items}）',
 
   'about.title':'关于和更新',
   'about.subtitle':'查看当前极简核心版本，或在此独立安装、启用与更新插件市场。',
