@@ -112,8 +112,20 @@ async function build(){
       {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
     const upstreamRuntime=await brandWindowsRuntime({stage,iconBytes,version})
     const launcherRes=await buildWindowsProcessResource({stage,iconBytes,version,filename:'17OS.exe'})
-    await run('rustc',['--edition=2024','--target=x86_64-pc-windows-msvc','-C','opt-level=s','-C','strip=symbols',
-      '-C','panic=abort','-C','link-arg='+launcherRes,nativeSource,'-o',launcher],stage,120000)
+    const rustRoot=await runText('rustc',['--print','sysroot'])
+    const launcherArgs=['--edition=2024','--target=x86_64-pc-windows-msvc','-C','opt-level=s','-C','strip=symbols',
+      '-C','panic=abort','-C','link-arg='+launcherRes,'-C','link-arg=/DEBUG:NONE',
+      '--remap-path-prefix='+rustRoot+'=/rust-toolchain','--remap-path-prefix='+stage+'=/release-source',
+      nativeSource,'-o',launcher]
+    await run('rustc',launcherArgs,stage,120000)
+    const image=await readFile(launcher)
+    for(const path of [rustRoot,stage]){
+      if([path,path.replaceAll('\\','/')].some(name=>
+        [Buffer.from(name),Buffer.from(name,'utf16le')].some(bytes=>image.includes(bytes))))
+        throw Error('Windows launcher contains an unremapped build path')
+    }
+    if(await lstat(resolve(payload,'17OS.pdb')).catch(error=>{if(error.code!=='ENOENT')throw error}))
+      throw Error('Windows release payload must not contain linker debugging data')
     const files=await readPayload(payload)
     if(await currentSource()!==git)throw Error('Windows setup source changed')
     const output=await buildWindowsInstaller({compiler,directory:payload,version,files,target})
