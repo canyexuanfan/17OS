@@ -1,6 +1,7 @@
 import {CONTRIBUTION_RULES,HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
 import {admitAuthorContributions,AUTHOR_CONTRIBUTION_FILE,AUTHOR_VIEW_ARCHIVE_BYTES} from '../plugins/sdk/author-contribution.mjs'
 import {canonicalJson,sha256} from '../plugins/sdk/sign.mjs'
+import {isSettingsPlacementTarget,SETTINGS_PLACEMENT_FILE,SETTINGS_PLACEMENT_SCHEMA} from '../plugins/sdk/settings-placement.mjs'
 import {admitAuthorFrontend,AUTHOR_FRONTEND,AUTHOR_FRONTEND_FILE} from '../plugins/sdk/author-frontend.mjs'
 import {
   admitAuthorRuntime,
@@ -107,11 +108,12 @@ const projectionId=(prefix,id)=>prefix+'.'+sha256(id).slice(7)
 
 export function inspectAuthorPackage({envelope,...owner}){
   const {viewBytes,searchBytes,frontendBytes,runtimeBytes,contributionBytes,archive,entries,manifest}=envelope
-  if(!contributionBytes&&!viewBytes&&!searchBytes&&!frontendBytes&&!runtimeBytes){
+  const placementBytes=entries?.find(entry=>entry.path===SETTINGS_PLACEMENT_FILE)?.data
+  if(!contributionBytes&&!viewBytes&&!searchBytes&&!frontendBytes&&!runtimeBytes&&!placementBytes){
     return {contributions:[],runtime:null}
   }
   const archiveBudget=runtimeBytes?AUTHOR_RUNTIME_ARCHIVE_BYTES:AUTHOR_VIEW_ARCHIVE_BYTES
-  if((viewBytes||searchBytes||frontendBytes||runtimeBytes)&&(!contributionBytes||archive.length>archiveBudget))
+  if((viewBytes||searchBytes||frontendBytes||runtimeBytes||placementBytes)&&(!contributionBytes||archive.length>archiveBudget))
     throw Error('插件交付档案超限或缺少贡献声明')
 
   const views=viewBytes?readProjection(viewBytes,'s17.desktop.text-views/1','views',24,validView):new Map()
@@ -252,6 +254,20 @@ export function inspectAuthorPackage({envelope,...owner}){
     const key=point==='rail'?'railTitle':'tabTitle'
     if(!panel||panel[key])throw Error('插件导航引用缺失或重复的同包面板')
     panel[key]=title
+  }
+
+  if(placementBytes){
+    const placements=readProjection(placementBytes,SETTINGS_PLACEMENT_SCHEMA,'placements',24,
+      row=>Object.keys(row).length===2&&isSettingsPlacementTarget(row.target))
+    for(const [id,{target}] of placements){
+      const contribution=declared.get(id)
+      if(contribution?.family!=='view'||contribution.point!=='settings'||
+        !runtime?.views.has(id)&&!views.has(id)){
+        throw Error('插件设置放置声明必须引用同包设置视图')
+      }
+      const page=settings.get(id)
+      if(page)page.settingsTarget=target
+    }
   }
 
   const contributions=[

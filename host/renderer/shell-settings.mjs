@@ -368,8 +368,8 @@ function platformInspection(page,content,{bridge,el,button,message}){
         const metrics=el('div',undefined,'bento-metrics')
         for(const [lbl,val,sub] of [
           ['活跃进程数',String(result.processes)+' 个','包含主程序与隔离页面进程'],
-          ['物理内存占用',fmtMiB(result.workingSetBytes),'当前实际占用的物理内存'],
-          ['独立分配内存',fmtMiB(result.privateBytes),'当前程序独占的内存空间'],
+          [shellText('settings.diagnosticWorkingSet'),fmtMiB(result.workingSetBytes),shellText('settings.diagnosticWorkingSetHint')],
+          [shellText('settings.diagnosticPrivateCommit'),fmtMiB(result.privateBytes),shellText('settings.diagnosticPrivateCommitHint')],
         ]){
           const m=el('div',undefined,'bento-metric-card')
           m.append(el('span',lbl,'bento-metric-label'),el('strong',val,'bento-metric-value'),el('span',sub,'bento-metric-sub'))

@@ -1,6 +1,6 @@
 {
   "name": "17os",
-  "version": "0.1.27",
+  "version": "0.1.29",
   "description": "十七°OS (17° OS) — Minimal Modular Desktop OS Kernel for Specialized Agents",
   "license": "Apache-2.0",
   "private": true,

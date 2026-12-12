@@ -100,3 +100,32 @@ test('same-category settings plugins merge into one left tab while open-ended cu
   },shellText)
   assert.equal(solo.id,'cat:extensions')
 })
+
+test('signed placements choose core or group tabs without duplicating navigation or losing plugin deep links',()=>{
+  const coreIds=['general','shortcuts','storage','diagnostics','about']
+  const shared=[
+    ...coreIds.map(id=>({panelId:'view.'+id,settingsTarget:id,category:'验证类别'})),
+    {panelId:'view.resources-extra',settingsTarget:'diagnostics',category:'验证类别'},
+    {panelId:'view.env',rawPackageId:'shiqi.env.node'},
+    {panelId:'view.tool',settingsTarget:'cat:runtime',category:'工具'},
+    {panelId:'view.anchor',category:'摄影'},
+    {panelId:'view.join',settingsTarget:'cat:custom:摄影',category:'第三方插件'},
+    {panelId:'view.missing',settingsTarget:'cat:custom:缺席',category:'第三方插件'},
+  ]
+  const groups=groupSettingsContributions(shared,shellText)
+  assert.deepEqual(groups.filter(group=>group.core).map(group=>group.id),coreIds)
+  for(const id of coreIds){
+    const byTab=resolveSettingsRoute(id,coreIds,groups)
+    assert.equal(byTab.group.core,true)
+    assert.equal(byTab.group.items[0].panelId,'view.'+id)
+    const direct=resolveSettingsRoute('view.'+id,coreIds,groups)
+    assert.equal(direct.pageId,id)
+    assert.equal(direct.focusPanelId,'view.'+id)
+  }
+  assert.deepEqual(groups.find(g=>g.id==='diagnostics').items.map(v=>v.panelId),['view.diagnostics','view.resources-extra'])
+  assert.deepEqual(groups.find(g=>g.id==='cat:runtime').items.map(v=>v.panelId),['view.env','view.tool'])
+  assert.deepEqual(groups.find(g=>g.id==='cat:custom:摄影').items.map(v=>v.panelId),['view.anchor','view.join'])
+  assert.equal(resolveSettingsRoute('view.missing',coreIds,groups).pageId,'cat:extensions')
+  const afterRemoval=groupSettingsContributions(shared.filter(x=>x.panelId!=='view.anchor'),shellText)
+  assert.equal(resolveSettingsRoute('view.join',coreIds,afterRemoval).pageId,'cat:extensions')
+})

@@ -700,6 +700,72 @@ function mountSinglePluginSettingsSection(selected,sectionEl,mergedCount){
   }
 }
 
+function mountSettingsSections(grp,content,focusPanelId){
+  const isMulti=grp.items.length>1
+  let activeFilter='all'
+  const sectionNodes=new Map()
+
+  const title=grp.core?shellText('settings.navPluginsGroup'):grp.label
+  if(grp.core&&!isMulti)content.append(el('h2',title,'settings-merged-title'))
+  if(isMulti){
+    const bar=el('div',undefined,'settings-merged-bar')
+    const copy=el('div',undefined,'settings-merged-copy')
+    copy.append(
+      el('h2',title,'settings-merged-title'),
+      el('p',shellText(grp.core?'settings.mergedAttachedDesc':'settings.mergedDesc',{count:grp.items.length}),'settings-merged-desc'),
+    )
+    const pills=el('div',undefined,'settings-merged-pills')
+    const syncFilterPills=()=>{
+      for(const btn of pills.querySelectorAll('.settings-merged-pill')){
+        btn.classList.toggle('is-active',btn.dataset.filterId===activeFilter)
+      }
+      for(const [panelId,sec] of sectionNodes){
+        sec.hidden=activeFilter!=='all'&&activeFilter!==panelId
+      }
+    }
+    const allBtn=button(
+      shellText('settings.mergedAll',{count:grp.items.length}),
+      ()=>{activeFilter='all';syncFilterPills()},
+      shellText('settings.mergedAllTip'),
+    )
+    allBtn.className='settings-merged-pill is-active'
+    allBtn.dataset.filterId='all'
+    pills.append(allBtn)
+
+    for(const item of grp.items){
+      const itemTitle=item.title||item.packageTitle||item.rawPackageId
+      const pBtn=button(
+        itemTitle,
+        ()=>{activeFilter=item.panelId;syncFilterPills()},
+        shellText('settings.mergedFocusTip',{title:itemTitle}),
+      )
+      pBtn.className='settings-merged-pill'
+      pBtn.dataset.filterId=item.panelId
+      pills.append(pBtn)
+    }
+    bar.append(copy,pills)
+    content.append(bar)
+  }
+
+  const stack=el('div',undefined,'settings-merged-stack')
+  for(const item of grp.items){
+    const sec=el('section',undefined,`settings-merged-section${isMulti?' is-multi':''}`)
+    sec.dataset.settingsPanelId=item.panelId
+    sec.dataset.settingsPackageId=item.rawPackageId||item.packageId
+    sectionNodes.set(item.panelId,sec)
+    mountSinglePluginSettingsSection(item,sec,grp.items.length)
+    stack.append(sec)
+  }
+  content.append(stack)
+
+  if(focusPanelId&&sectionNodes.has(focusPanelId)){
+    setTimeout(()=>{
+      const targetSec=sectionNodes.get(focusPanelId)
+      if(targetSec?.isConnected)targetSec.scrollIntoView({block:'start',behavior:'smooth'})
+    },160)
+  }
+}
+
 function showSettings(page,opts={}){
   closeSettingsMarket?.()
   closeSettingsMarket=undefined
@@ -711,8 +777,9 @@ function showSettings(page,opts={}){
   const pluginPages=dock.settings().filter(Boolean)
   const corePages=[...coreSettingsPages,['about',shellText('settings.navCoreAbout')]]
   const coreIds=corePages.map(([id])=>id)
-  const pluginGroups=groupSettingsContributions(pluginPages,shellText)
-  const route=resolveSettingsRoute(page,coreIds,pluginGroups)
+  const groups=groupSettingsContributions(pluginPages,shellText)
+  const pluginGroups=groups.filter(group=>!group.core)
+  const route=resolveSettingsRoute(page,coreIds,groups)
   page=route.pageId
   activeSettings=page
   const scrollTarget=Number.isFinite(opts.restoreScrollTop)?opts.restoreScrollTop:0
@@ -747,74 +814,9 @@ function showSettings(page,opts={}){
   const content=el('div',undefined,'content settings-pane')
   frame.append(nav,content)
 
-  if(!mountCoreSettings(page,content,{bridge,el,button,message})){
-    if(route.group){
-      const grp=route.group
-      const isMulti=grp.items.length>1
-      let activeFilter='all'
-      const sectionNodes=new Map()
-
-      if(isMulti){
-        const bar=el('div',undefined,'settings-merged-bar')
-        const copy=el('div',undefined,'settings-merged-copy')
-        copy.append(
-          el('h2',grp.label,'settings-merged-title'),
-          el('p',shellText('settings.mergedDesc',{count:grp.items.length}),'settings-merged-desc'),
-        )
-        const pills=el('div',undefined,'settings-merged-pills')
-        const syncFilterPills=()=>{
-          for(const btn of pills.querySelectorAll('.settings-merged-pill')){
-            btn.classList.toggle('is-active',btn.dataset.filterId===activeFilter)
-          }
-          for(const [panelId,sec] of sectionNodes){
-            sec.hidden=activeFilter!=='all'&&activeFilter!==panelId
-          }
-        }
-        const allBtn=button(
-          shellText('settings.mergedAll',{count:grp.items.length}),
-          ()=>{activeFilter='all';syncFilterPills()},
-          shellText('settings.mergedAllTip'),
-        )
-        allBtn.className='settings-merged-pill is-active'
-        allBtn.dataset.filterId='all'
-        pills.append(allBtn)
-
-        for(const item of grp.items){
-          const itemTitle=item.title||item.packageTitle||item.rawPackageId
-          const pBtn=button(
-            itemTitle,
-            ()=>{activeFilter=item.panelId;syncFilterPills()},
-            shellText('settings.mergedFocusTip',{title:itemTitle}),
-          )
-          pBtn.className='settings-merged-pill'
-          pBtn.dataset.filterId=item.panelId
-          pills.append(pBtn)
-        }
-        bar.append(copy,pills)
-        content.append(bar)
-      }
-
-      const stack=el('div',undefined,'settings-merged-stack')
-      for(const item of grp.items){
-        const sec=el('section',undefined,`settings-merged-section${isMulti?' is-multi':''}`)
-        sec.dataset.settingsPanelId=item.panelId
-        sec.dataset.settingsPackageId=item.rawPackageId||item.packageId
-        sectionNodes.set(item.panelId,sec)
-        mountSinglePluginSettingsSection(item,sec,grp.items.length)
-        stack.append(sec)
-      }
-      content.append(stack)
-
-      if(route.focusPanelId&&sectionNodes.has(route.focusPanelId)){
-        setTimeout(()=>{
-          const targetSec=sectionNodes.get(route.focusPanelId)
-          if(targetSec?.isConnected)targetSec.scrollIntoView({block:'start',behavior:'smooth'})
-        },160)
-      }
-    }else{
-      mountAboutSettings(content)
-    }
-  }
+  if(page==='about')mountAboutSettings(content)
+  else mountCoreSettings(page,content,{bridge,el,button,message})
+  if(route.group)mountSettingsSections(route.group,content,route.focusPanelId)
   slot.container.replaceChildren(buildViewHeader('设置'),frame)
   area.scrollTop=scrollTarget
   if(!scrollTarget)nav.querySelector('[aria-current]')?.focus()

@@ -1,3 +1,5 @@
+import {SETTINGS_CATEGORY_TARGETS,SYSTEM_SETTINGS_TARGETS} from '../../plugins/sdk/settings-placement.mjs'
+
 // Open-ended category grouping & semantic geometric SVG icons for Settings (`view:settings`).
 // Same-type plugins automatically merge onto one left-hand Settings tab and stack seamlessly on that page,
 // while new plugin categories dynamically create their own tab without locking the left sidebar.
@@ -57,6 +59,16 @@ export const SETTINGS_GROUP_ICONS=Object.freeze({
 
 const GENERIC_CATEGORY_LABELS=new Set(['','官方插件','第三方插件','核心扩展','official','community'])
 
+function groupCategory(id,textFn){
+  const key=id.slice(4)
+  return {
+    id,
+    label:textFn('settings.group.'+key),
+    icon:key==='extensions'?'plug':key,
+    order:key==='extensions'?90:(SETTINGS_CATEGORY_TARGETS.indexOf(id)+1)*10,
+  }
+}
+
 export function classifySettingsContribution(view,textFn=k=>k){
   const rawCat=String(view?.category??'').trim()
   const catLower=rawCat.toLowerCase()
@@ -69,7 +81,7 @@ export function classifySettingsContribution(view,textFn=k=>k){
     pkg.startsWith('shiqi.env.')||
     pkg.includes('.env.')
   ){
-    return {id:'cat:runtime',label:textFn('settings.group.runtime'),icon:'runtime',order:10}
+    return groupCategory('cat:runtime',textFn)
   }
 
   if(
@@ -81,7 +93,7 @@ export function classifySettingsContribution(view,textFn=k=>k){
     pkg.includes('model')||
     pkg.includes('credential')
   ){
-    return {id:'cat:agent',label:textFn('settings.group.agent'),icon:'agent',order:20}
+    return groupCategory('cat:agent',textFn)
   }
 
   if(
@@ -93,7 +105,7 @@ export function classifySettingsContribution(view,textFn=k=>k){
     pkg.includes('usage')||
     pkg.includes('trace')
   ){
-    return {id:'cat:conversation',label:textFn('settings.group.conversation'),icon:'conversation',order:30}
+    return groupCategory('cat:conversation',textFn)
   }
 
   if(
@@ -107,7 +119,7 @@ export function classifySettingsContribution(view,textFn=k=>k){
     pkg.includes('create')||
     pkg.includes('workspace')
   ){
-    return {id:'cat:devtools',label:textFn('settings.group.devtools'),icon:'devtools',order:40}
+    return groupCategory('cat:devtools',textFn)
   }
 
   if(
@@ -120,7 +132,7 @@ export function classifySettingsContribution(view,textFn=k=>k){
     pkg.includes('cleaner')||
     pkg.includes('quick-launcher')
   ){
-    return {id:'cat:presets',label:textFn('settings.group.presets'),icon:'presets',order:50}
+    return groupCategory('cat:presets',textFn)
   }
 
   if(
@@ -132,7 +144,7 @@ export function classifySettingsContribution(view,textFn=k=>k){
     pkg.includes('mesh')||
     pkg.includes('net-guard')
   ){
-    return {id:'cat:network',label:textFn('settings.group.network'),icon:'network',order:60}
+    return groupCategory('cat:network',textFn)
   }
 
   if(
@@ -144,7 +156,7 @@ export function classifySettingsContribution(view,textFn=k=>k){
     pkg.includes('permission')||
     pkg.includes('security')
   ){
-    return {id:'cat:security',label:textFn('settings.group.security'),icon:'security',order:70}
+    return groupCategory('cat:security',textFn)
   }
 
   if(!GENERIC_CATEGORY_LABELS.has(rawCat)&&!GENERIC_CATEGORY_LABELS.has(catLower)){
@@ -156,50 +168,45 @@ export function classifySettingsContribution(view,textFn=k=>k){
     }
   }
 
-  return {
-    id:'cat:extensions',
-    label:textFn('settings.group.extensions'),
-    icon:'plug',
-    order:90,
-  }
+
+  return groupCategory('cat:extensions',textFn)
 }
 
 export function groupSettingsContributions(pluginPages=[],textFn=k=>k){
-  const byGroup=new Map()
-  let seq=0
-  for(const view of Array.isArray(pluginPages)?pluginPages:[]){
-    if(!view||!view.panelId)continue
-    const meta=classifySettingsContribution(view,textFn)
-    let grp=byGroup.get(meta.id)
-    if(!grp){
-      grp={
-        id:meta.id,
-        label:meta.label,
-        icon:meta.icon,
-        order:meta.order,
-        firstSeen:seq++,
-        items:[],
-      }
-      byGroup.set(meta.id,grp)
+  const pages=(Array.isArray(pluginPages)?pluginPages:[]).filter(view=>view?.panelId)
+  const entries=pages.map(view=>({view,automatic:classifySettingsContribution(view,textFn)}))
+  const customTargets=new Map(entries
+    .filter(({view,automatic})=>!view.settingsTarget||view.settingsTarget===automatic.id)
+    .filter(({automatic})=>automatic.id.startsWith('cat:custom:'))
+    .map(({automatic})=>[automatic.id,automatic]))
+  const groups=new Map()
+
+  for(const {view,automatic} of entries){
+    const target=view.settingsTarget
+    let meta=automatic
+    if(SYSTEM_SETTINGS_TARGETS.includes(target)){
+      meta={id:target,core:true,order:0}
+    }else if(SETTINGS_CATEGORY_TARGETS.includes(target)){
+      meta=groupCategory(target,textFn)
+    }else if(customTargets.has(target)){
+      meta=customTargets.get(target)
     }
-    grp.items.push(view)
+    if(!groups.has(meta.id))groups.set(meta.id,{...meta,items:[]})
+    groups.get(meta.id).items.push(view)
   }
-  return [...byGroup.values()].sort((a,b)=>a.order-b.order||a.firstSeen-b.firstSeen)
+
+  return [...groups.values()].sort((a,b)=>a.order-b.order)
 }
 
 export function resolveSettingsRoute(requestedId,coreIds,groups){
-  if(coreIds.includes(requestedId)){
-    return {pageId:requestedId,group:null,focusPanelId:''}
-  }
-  const directGroup=groups.find(g=>g.id===requestedId)
-  if(directGroup){
-    return {pageId:directGroup.id,group:directGroup,focusPanelId:''}
+  const group=groups.find(item=>item.id===requestedId)??null
+  if(group||coreIds.includes(requestedId)){
+    return {pageId:requestedId,group,focusPanelId:''}
   }
   for(const grp of groups){
     const hit=grp.items.find(item=>item.panelId===requestedId)
-    if(hit){
-      return {pageId:grp.id,group:grp,focusPanelId:hit.panelId}
-    }
+    if(hit)return {pageId:grp.id,group:grp,focusPanelId:hit.panelId}
   }
-  return {pageId:coreIds[0]||'general',group:null,focusPanelId:''}
+  const fallback=coreIds[0]||'general'
+  return {pageId:fallback,group:groups.find(item=>item.id===fallback)??null,focusPanelId:''}
 }

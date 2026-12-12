@@ -18,6 +18,7 @@ import {
 import {HOST_CONTRIBUTION} from '../plugins/sdk/host-contribution.mjs'
 import {packageManifest} from '../plugins/sdk/schema.mjs'
 import {canonicalJson,generateAuthorKey,releaseStatement,sha256,signStatement} from '../plugins/sdk/sign.mjs'
+import {SETTINGS_PLACEMENT_FILE,SETTINGS_PLACEMENT_SCHEMA} from '../plugins/sdk/settings-placement.mjs'
 import {encodeTar} from '../plugins/sdk/tar.mjs'
 
 const tmpRoot=resolve('.workspace','tmp')
@@ -650,4 +651,76 @@ rl.on('line',async line=>{
   assert.equal(isProcessAlive(assistantPid),false,'closeAll must terminate all remaining plugin worker PIDs')
   assert.equal(runtime.activeWorkerCount(),0)
   assert.equal(runtime.activeLeaseCount(),0)
+})
+
+test('two independently signed settings placements survive market projection and withdraw on disable',async()=>{
+  const signerA=generateAuthorKey()
+  const signerB=generateAuthorKey()
+  const make=(signer,packageId,target,version='0.1.0',placementId='fixture.settings',point='settings')=>
+    buildSignedRuntimePlugin({
+      signer,packageId,version,
+      contributions:[{id:'fixture.settings',family:'view',point,scope:'user'}],
+      runtimeViews:[{id:'fixture.settings',title:packageId,entry:'ui/settings.mjs',styles:[]}],
+      extraFiles:[
+        {path:'ui/settings.mjs',data:'export function mountPluginView(root){root.textContent="settings"}\n'},
+        ...(target?[{
+          path:SETTINGS_PLACEMENT_FILE,
+          data:canonicalJson({schema:SETTINGS_PLACEMENT_SCHEMA,placements:[{id:placementId,target}]})+'\n',
+        }]:[]),
+      ],
+    })
+  const a=make(signerA,'shiqi.fixture-resources','diagnostics')
+  const aUpgrade=make(signerA,'shiqi.fixture-resources','storage','0.1.1')
+  const b=make(signerB,'shiqi.fixture-observer','diagnostics')
+  const legacy=make(signerB,'shiqi.fixture-legacy',null)
+  const foreign=make(signerB,'shiqi.fixture-wrong-id','about','0.1.0','other.settings')
+  const wrongView=make(signerB,'shiqi.fixture-wrong-view','about','0.1.0','fixture.settings','panel')
+  const badTarget=make(signerB,'shiqi.fixture-wrong-target','os:update')
+  const packages=[a,aUpgrade,b,legacy,foreign,wrongView,badTarget]
+  const published=signCatalogEnvelope(1,packages.map(item=>item.catalogRow))
+  const store=new ControlStore(resolve(suiteDir,'settings-placement','control'))
+  const archives=new CommunityArchives(resolve(suiteDir,'settings-placement','archives'))
+  const create=fetcher=>new Marketplace({store,source:officialSource,archives,now:()=>fixedNow,fetcher})
+  const market=create(async url=>{
+    if(url===catalogUrl)return new Response(published)
+    for(const item of packages){
+      const base=downloadBase+item.catalogRow.packageId+'-'+item.catalogRow.version+'.s17plugin'
+      if(url===base)return new Response(item.archive)
+      if(url===base+'.sig.json')return new Response(item.signature)
+    }
+    return new Response(null,{status:404})
+  })
+  await market.catalog()
+  const install=async item=>market.commit((await market.prepare('install',
+    item.catalogRow.packageId+'@'+item.catalogRow.version)).id)
+  await install(a)
+  await install(b)
+  await install(legacy)
+  for(const invalid of [foreign,wrongView,badTarget]){
+    await assert.rejects(install(invalid),/设置放置|settings-placement/)
+  }
+  const cold=create(async()=>{throw Error('offline')})
+  const placements=async market=>{
+    const views=(await market.dockContributions()).filter(row=>row.kind==='settings')
+    return Object.fromEntries(views.map(row=>[row.rawPackageId,row.settingsTarget??null]))
+  }
+  assert.deepEqual(await placements(cold),{
+    'shiqi.fixture-resources':'diagnostics',
+    'shiqi.fixture-observer':'diagnostics',
+    'shiqi.fixture-legacy':null,
+  })
+  const firstA=(await cold.dockContributions()).find(row=>row.rawPackageId==='shiqi.fixture-resources')
+  await install(aUpgrade)
+  const secondA=(await cold.dockContributions()).find(row=>row.rawPackageId==='shiqi.fixture-resources')
+  assert.equal(secondA.settingsTarget,'storage')
+  assert.equal(secondA.panelId,firstA.panelId,'same signer and view retain deep link identity')
+  const rollback=await cold.prepareCommunity('rollback','shiqi.fixture-resources')
+  await cold.commit(rollback.id)
+  assert.equal((await placements(cold))['shiqi.fixture-resources'],'diagnostics')
+  const disable=await cold.prepare('disable','shiqi.fixture-observer')
+  await cold.commit(disable.id)
+  assert.deepEqual(await placements(cold),{
+    'shiqi.fixture-resources':'diagnostics',
+    'shiqi.fixture-legacy':null,
+  })
 })
