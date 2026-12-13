@@ -5,7 +5,7 @@
 
 [![License](https://img.shields.io/badge/License-Apache--2.0-0f766a.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/Node.js-%3E%3D22.16.0-339933.svg)](package.json)
-[![Contract](https://img.shields.io/badge/Plugin_Contract-v1-172624.svg)](docs/宿主插件接口规范-v1.md)
+[![Contract](https://img.shields.io/badge/Plugin_Contract-v1-172624.svg)](plugins/sdk/contribution-contract.mjs)
 
 ---
 
@@ -30,12 +30,8 @@
 ├── packaging/                  # Windows 安装向导与品牌图标资源
 ├── plugins/
 │   ├── sdk/                    # 核心协议与验签层（Core Protocol & Verification Layer: 打包、Ed25519 签名、v1 贡献点与皮肤契约）
-│   └── marketplace/            # 官方/第三方目录验签器与多源镜像下载器（独立市场 UI 插件通过 Releases 分发）
-├── docs/                       # 公开插件与皮肤接入规范文档
-│   ├── 宿主插件接口规范-v1.md
-│   ├── 宿主前端交付规范-v1.md
-│   └── 皮肤接入规范-v1.md
-├── tools/                      # 工作区脚本、Windows 打包与在线目录联调验证工具
+│   └── marketplace/            # 官方/第三方目录验签器与多源镜像下载器（独立市场 UI 与官方插件通过签名包分发）
+├── tools/                      # 工作区脚本、Windows/POSIX 打包与在线目录校验工具
 └── test/                       # 宿主契约、多源镜像容灾、皮肤对比度、首屏体积预算与回滚测试套件
 ```
 
@@ -102,14 +98,8 @@ npm test
 
 ---
 
-## 开发者规范 · Developer Specifications
+## 官方插件与开源许可 · Official Plugins & License
 
-- [宿主与插件公开接入规范 v1](docs/宿主插件接口规范-v1.md)
-- [宿主声明式前端交付规范 v1](docs/宿主前端交付规范-v1.md)
-- [皮肤接入规范 v1](docs/皮肤接入规范-v1.md)
-
----
-
-## 开源许可 · License
-
-本项目核心代码采用 [Apache License 2.0](LICENSE) 开源许可。通过 Releases 分发的独立官方插件包遵循各自包内清单声明的许可条款。
+- **极简宿主内核（开源）**：本仓库包含的桌面宿主核心、原生启动与事务安装器、以及底层协议与验签内核层采用 [Apache License 2.0](LICENSE) 开源许可。
+- **官方插件与扩展（闭源分发）**：官方出品的所有业务插件（含插件市场 UI、对话与会话、Agent 接入管理中心、全模态模型中心、凭据保险箱、基础运行环境、Git 版本管理、资源与任务诊断等）均为**闭源（Proprietary）专有软件**，仅以 Ed25519 数字签名的 `.s17plugin` 安装包形式分发给用户使用，不在公开仓库提供源代码。
+- **接入规范**：第三方插件与主题皮肤接入规范请以官方网站公开文档及 `plugins/sdk/` 协议定义为准。
