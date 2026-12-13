@@ -101,7 +101,7 @@ async function mount({version,initialRoute,initialState}){
   const {createMarketController}=await import('/market-view.mjs')
   const area=document.querySelector('#market-root')
   const show=(_title,content)=>area.replaceChildren(content)
-  const methods=['marketStatus','catalog','prepare','inspectCommunity','inspectCommunityListing',
+  const methods=['marketStatus','catalog','directoryPage','prepare','inspectCommunity','inspectCommunityListing',
     'prepareCommunity','apply','search','verifiedSkins','cancel','copyText']
   const bridge=Object.freeze({
     ...Object.fromEntries(methods.map(method=>[method,(...args)=>request(method,...args)])),

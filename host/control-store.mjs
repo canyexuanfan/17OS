@@ -59,9 +59,11 @@ export function parseControlState(bytes){
     !Number.isSafeInteger(value.revision)||value.revision<0||typeof value.enabled!=='boolean'||
     (value.watermark!==null&&(!value.watermark||!Number.isSafeInteger(value.watermark.sequence)||
       typeof value.watermark.hash!=='string'||
-      value.watermark.skin!==undefined&&(!value.watermark.skin||!Number.isSafeInteger(value.watermark.skin.sequence)||
-        value.watermark.skin.sequence<1||typeof value.watermark.skin.hash!=='string'||
-        !/^sha256:[a-f0-9]{64}$/.test(value.watermark.skin.hash)))))
+      ['skin','directory'].some(kind=>{
+        const mark=value.watermark[kind]
+        return mark!==undefined&&(!mark||!Number.isSafeInteger(mark.sequence)||mark.sequence<1||
+          typeof mark.hash!=='string'||!SHA256_DIGEST.test(mark.hash))
+      }))))
     throw Error('invalid plugin state schema')
   return value
 }

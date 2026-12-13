@@ -58,6 +58,7 @@ async function build(){
   if(process.platform!=='win32'||process.arch!=='x64'||process.env.S17_WINDOWS_BUILD!=='1')
     throw Error('use tools/workspace.ps1 package')
   const git=await currentSource()
+  const gitDir=await runText('git',['rev-parse','--absolute-git-dir'])
   const version=desktopPackageVersion(JSON.parse(await readFile(resolve(root,'package.json'),'utf8')).version)
   const compiler=resolve(tools,'nsis-3.13','makensis.exe')
   await verifyWindowsInstallerToolchain(compiler)
@@ -83,20 +84,21 @@ async function build(){
     if(archives.length!==1||(await hashPackageFile(archives[0],256*1024*1024)).sha256!==archiveHash)
       throw Error('verified Electron archive is unavailable')
     await mkdir(runtime,{recursive:true})
-    await run(resolve(process.env.SystemRoot,'System32/tar.exe'),['-xf',archives[0],'-C',runtime],stage,80000)
+    // The pinned archive has 76 files. Keep extraction bounded while allowing Windows realtime scanning.
+    await run(resolve(process.env.SystemRoot,'System32/tar.exe'),['-xf',archives[0],'-C',runtime],stage,240000)
     await rename(resolve(runtime,'electron.exe'),resolve(runtime,'17OSRuntime.exe'))
     // The pinned Electron archive contains the development launcher UI; installed apps ship their own.
     await rm(resolve(runtime,'resources/default_app.asar'),{force:true})
     await mkdir(app)
     const encoding=await run('git',['ls-tree','--full-tree','-r','--name-only','-z',git,'--','host','plugins','package.json'],stage,10000,
-      {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
+      {GIT_DIR:gitDir,GIT_WORK_TREE:root})
     const tracked=desktopApplicationSources(encoding.stdout.toString('utf8').split('\0'))
     const required=['package.json','host/main.mjs','host/preload.cjs','host/renderer/index.html',
       'host/assets/desktop-mark.ico','plugins/marketplace/source.json']
     if(tracked.length>96||required.some(path=>!tracked.includes(path)))throw Error('invalid application source inventory')
     for(const path of tracked){
       if(!/^(host\/|plugins\/|package\.json$)/.test(path)||path.split('/').includes('..'))throw Error('invalid app source')
-      const {stdout}=await run('git',['show',git+':'+path],stage,10000,{GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
+      const {stdout}=await run('git',['show',git+':'+path],stage,10000,{GIT_DIR:gitDir,GIT_WORK_TREE:root})
       const output=resolve(app,path)
       await mkdir(dirname(output),{recursive:true})
       await writeFile(output,stdout,{flag:'wx'})
@@ -106,10 +108,10 @@ async function build(){
     const launcher=resolve(payload,'17OS.exe')
     const nativeSource=resolve(stage,'launcher.rs')
     const {stdout:source}=await run('git',['show',git+':native/launcher.rs'],stage,10000,
-      {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
+      {GIT_DIR:gitDir,GIT_WORK_TREE:root})
     await writeFile(nativeSource,source,{flag:'wx'})
     const {stdout:iconBytes}=await run('git',['show',git+':host/assets/desktop-mark.ico'],stage,10000,
-      {GIT_DIR:resolve(root,'.git'),GIT_WORK_TREE:root})
+      {GIT_DIR:gitDir,GIT_WORK_TREE:root})
     const upstreamRuntime=await brandWindowsRuntime({stage,iconBytes,version})
     const launcherRes=await buildWindowsProcessResource({stage,iconBytes,version,filename:'17OS.exe'})
     const rustRoot=await runText('rustc',['--print','sysroot'])

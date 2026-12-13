@@ -15,6 +15,7 @@ import {pluginInterface} from './plugin-interface.mjs'
 import {PluginRuntime} from './plugin-runtime.mjs'
 import {compareVersions} from '../plugins/sdk/semver.mjs'
 import {admitCommunityCatalog,admitCommunitySkinCatalog} from '../plugins/marketplace/community-feed.mjs'
+import {directoryPageRequest} from '../plugins/marketplace/paged-directory.mjs'
 protocol.registerSchemesAsPrivileged([
   {scheme:'s17-market',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}},
   {scheme:'s17-plugin',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}},
@@ -544,7 +545,7 @@ route('os:host:install-update',noArgs,async(_,live)=>{
   }
 })
 const marketMethods=Object.freeze({
-  check:null,marketStatus:'os:market:status',catalog:'os:market:catalog',prepare:'os:market:prepare',
+  check:null,marketStatus:'os:market:status',catalog:'os:market:catalog',directoryPage:'os:market:directory-page',prepare:'os:market:prepare',
   inspectCommunity:'os:market:community-inspect',inspectCommunityListing:'os:market:community-listing',
   prepareCommunity:'os:market:community-prepare',apply:'os:market:apply',search:'os:market:search',
   verifiedSkins:'os:skin:verified',cancel:'os:market:cancel',copyText:'os:clipboard:write',
@@ -927,6 +928,8 @@ route('os:plugin:frame-call',args=>args.length===3&&typeof args[0]==='string'&&t
   ([token,action,payload],live)=>pluginRuntime.handleFrameCall(token,action,payload,live))
 pluginRoute('os:market:status',noArgs,(_,__,market)=>market.status(true))
 pluginRoute('os:market:catalog',noArgs,(_,live,market)=>market.catalog(live))
+pluginRoute('os:market:directory-page',args=>args.length===1&&directoryPageRequest(args[0]),
+  ([request],live,market)=>market.directoryPage(request,live))
 pluginRoute('os:market:prepare',args=>args.length===2&&['install','enable','disable','rollback','uninstall'].includes(args[0])&&
   (args[1]===null||typeof args[1]==='string'&&args[1].length<=180),([action,id],_,market)=>market.prepare(action,id))
 const marketKind=value=>value===undefined||value==='plugin'||value==='skin'

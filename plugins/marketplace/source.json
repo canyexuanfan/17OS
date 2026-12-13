@@ -9,6 +9,7 @@
     "https://github.com/canyexuanfan/17OS/releases/download/{tag}/",
     "https://dl.17os.dev/market/{tag}/"
   ],
+  "directoryUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/directory/index.json",
   "catalogKeys": {
     "17os-market-202612": "Q/H3gSRJzj0QscAhJQO7xlDCi2t3ht4IzbOk0xwA9Pw="
   },

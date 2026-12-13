@@ -13,6 +13,7 @@ import {installedDockContributions} from './dock-contributions.mjs'
 import {AUTHOR_SETTINGS_BYTES,validateAuthorSettings} from '../plugins/sdk/author-frontend.mjs'
 import {isDarkPalette,SKIN_ARCHIVE_MAX_BYTES,SKIN_COMMUNITY_ARCHIVE_MAX_BYTES} from '../plugins/sdk/skin-contract.mjs'
 import {canonicalJson,sha256} from '../plugins/sdk/sign.mjs'
+import {PagedDirectory} from '../plugins/marketplace/paged-directory.mjs'
 
 const skinReference=(publisher,signingKey,packageId,id)=>'skin:'+sha256(canonicalJson([publisher,signingKey,packageId,id]))
 const admitSkinCatalog=(bytes,source,now)=>{
@@ -359,6 +360,7 @@ function projectOfficialRelease(id,row){
 }
 
 export class Marketplace {
+  #paged
   #catalog
   #skinCatalog
   #plan
@@ -371,6 +373,7 @@ export class Marketplace {
     catalogCache=null,skinCatalogCache=null,onDownloadProgress=null,now=Date.now}){
     this.store=store
     this.source=source
+    this.#paged=new PagedDirectory({source,fetcher,now})
     this.skinSource=skinSource
     this.fetcher=fetcher
     this.communityCatalog=communityCatalog
@@ -801,7 +804,7 @@ export class Marketplace {
       const nextMain=signed?catalogWitness(signed):catalogWitness(old??{sequence:0,hash:''})
       const nextSkin=signedSkins?catalogWitness(signedSkins):old?.skin
       if(signed&&!matchesWatermark(signed,old)||signedSkins&&!matchesWatermark(signedSkins,old?.skin)){
-        await this.store.write({...state,watermark:{...nextMain,...(nextSkin?{skin:nextSkin}:{})}},state)
+        await this.store.write({...state,watermark:{...old,...nextMain,...(nextSkin?{skin:nextSkin}:{})}},state)
       }
       if(!live()||view!==this.#view)throw Error('market view closed')
       if(signed)this.#catalog=signed
@@ -824,6 +827,28 @@ export class Marketplace {
     }catch(error){this.#catalog=undefined;throw error}
     finally{this.#busy=false}
   }
+  async directoryPage(input,live=()=>true){
+    if(this.#busy)throw Error('market transaction is busy')
+    this.#busy=true
+    try{
+      const state=await this.store.read()
+      const view=this.#view
+      const fresh=()=>live()&&view===this.#view
+      const watermark=state.watermark?.directory
+      const result=await this.#paged.read(input,watermark,async directory=>{
+        if(matchesWatermark(directory,watermark))return
+        await this.store.write({...state,watermark:{sequence:0,hash:'',...state.watermark,directory}},state)
+      },fresh)
+      if(!fresh())throw Error('market view closed')
+      if(!result.available)return result
+      return {...result,rows:result.rows.map(row=>projectOfficialRelease(row.packageId+'@'+row.version,row))}
+    }finally{this.#busy=false}
+  }
+
+  #currentPage(witness,state){
+    return witness&&this.#paged.current(witness.root)&&matchesWatermark(witness.root,state.watermark?.directory)
+  }
+
   async prepare(action,releaseId){
     if(this.#busy)throw Error('market transaction is busy')
     this.#plan=undefined
@@ -832,7 +857,10 @@ export class Marketplace {
     if(view!==this.#view)throw Error('market view closed')
     const skinEntry=action==='install'&&matchesWatermark(this.#skinCatalog,state.watermark?.skin)
       ?this.#skinCatalog.entries.get(releaseId):undefined
-    const mainEntry=action==='install'?this.#catalog?.entries.get(releaseId):undefined
+    const candidate=action==='install'?this.#paged.witness(releaseId):undefined
+    const paged=this.#currentPage(candidate,state)?candidate:undefined
+    const mainEntry=action==='install'
+      ?(paged?.proof??this.#catalog)?.entries.get(releaseId):undefined
     const release=skinEntry??(state.watermark?.skin&&isAuthorSkin(mainEntry?.packageId)?undefined:mainEntry)
     if(isAuthorSkin(release?.packageId)||isAuthorSkin(typeof releaseId==='string'&&releaseId.split('@',1)[0])){
       return this.#prepareSkin(action,releaseId,release,skinEntry?this.#skinCatalog:this.#catalog,Boolean(skinEntry),state,view)
@@ -842,7 +870,7 @@ export class Marketplace {
       :(typeof releaseId==='string'&&releaseId!==MARKETPLACE&&
         (state.community??[]).some(r=>r.packageId===releaseId&&r.delivery===OFFICIAL_PLUGIN)?releaseId:null)
     if(officialPkgTarget){
-      return this.#prepareOfficialPlugin(action,releaseId,release,officialPkgTarget,state,view)
+      return this.#prepareOfficialPlugin(action,releaseId,release,officialPkgTarget,state,view,paged)
     }
     const [current,previous]=await Promise.all([
       this.#installedWitness(state.active),this.#installedWitness(state.previous),
@@ -850,8 +878,9 @@ export class Marketplace {
     if(view!==this.#view)throw Error('market view closed')
     let next,releaseMeta=null,migration=false
     if(action==='install'){
-      next=this.#catalog?.entries.get(releaseId)
-      if(next?.packageId!==MARKETPLACE||this.now()>=this.#catalog.expires||current?.uiFiles&&legacyMarketVersion(next.version))
+      const catalog=paged?.proof??this.#catalog
+      next=catalog?.entries.get(releaseId)
+      if(next?.packageId!==MARKETPLACE||this.now()>=catalog.expires||current?.uiFiles&&legacyMarketVersion(next.version))
         throw Error('release unavailable')
       migration=Boolean(current&&!current.uiFiles&&legacyMarketVersion(current.version)&&
         migrationMarketVersion(next.version)&&next.signingKey===current.release.signingKey&&
@@ -867,7 +896,8 @@ export class Marketplace {
       next=undefined
     }else if(!current||action!==(state.enabled?'disable':'enable'))throw Error('invalid lifecycle action')
     const id=randomUUID()
-    this.#plan={id,scope:'official',action,releaseId,view,revision:state.revision,catalog:this.#catalog,migration,expires:this.now()+60000}
+    this.#plan={id,scope:'official',action,releaseId,view,revision:state.revision,catalog:paged?.proof??this.#catalog,
+      paged,migration,expires:this.now()+60000}
     return {
       id,
       scope:'official',
@@ -966,13 +996,14 @@ export class Marketplace {
     return records
   }
 
-  #prepareOfficialPlugin(action,releaseId,release,packageId,state,view){
+  #prepareOfficialPlugin(action,releaseId,release,packageId,state,view,paged){
     if(!this.archives)throw Error('官方插件签名档案库不可用')
     const current=state.community?.find(record=>record.packageId===packageId&&record.delivery===OFFICIAL_PLUGIN)
     let nextVersion=current?.version??null
     let pluginMeta=current?publicCommunityEntry(current):null
+    const catalog=paged?.proof??this.#catalog
     if(action==='install'){
-      if(!release||!this.#catalog||this.now()>=this.#catalog.expires||release.authorPublisher!=='shiqi')
+      if(!release||!catalog||this.now()>=catalog.expires||release.authorPublisher!=='shiqi')
         throw Error('official plugin release unavailable')
       if(current&&(compareVersions(release.version,current.version)<=0||
         release.signingKey!==current.signingKey||release.authorPublisher!==current.publisher))
@@ -993,7 +1024,7 @@ export class Marketplace {
       throw Error('invalid official plugin lifecycle action')
     }
     const id=randomUUID()
-    this.#plan={id,scope:'official-plugin',action,releaseId,packageId,catalog:this.#catalog,view,
+    this.#plan={id,scope:'official-plugin',action,releaseId,packageId,catalog,paged,view,
       revision:state.revision,expires:this.now()+60000}
     return {
       id,
@@ -1012,7 +1043,8 @@ export class Marketplace {
     const current=records[index]
     if(plan.action==='install'){
       const catalog=plan.catalog
-      if(!catalog||catalog!==this.#catalog||!matchesWatermark(catalog,state.watermark)||this.now()>=catalog.expires)
+      if(!catalog||this.now()>=catalog.expires||(plan.paged?!this.#currentPage(plan.paged,state):
+        catalog!==this.#catalog||!matchesWatermark(catalog,state.watermark)))
         throw Error('catalog changed before official plugin install')
       const release=catalog.entries.get(plan.releaseId)
       const report=this.#progressReporter('market-install',plan.packageId,release.version)
@@ -1271,7 +1303,8 @@ export class Marketplace {
         next={...next,community:list}
       }else if(plan.action==='install'){
         const signed=plan.catalog,release=signed.entries.get(plan.releaseId)
-        if(signed!==this.#catalog||signed.hash!==state.watermark?.hash||this.now()>=signed.expires)
+        if(this.now()>=signed.expires||(plan.paged?!this.#currentPage(plan.paged,state):
+          signed!==this.#catalog||!matchesWatermark(signed,state.watermark)))
           throw Error('catalog changed before install')
         const report=this.#progressReporter('market-bootstrap',MARKETPLACE,release.version)
         report?.({phase:'starting',downloadedBytes:0,totalBytes:release.archiveBytes})
@@ -1352,5 +1385,5 @@ export class Marketplace {
       throw Error('invalid market search response')
     return result
   }
-  cancel(){this.#view++;this.#plan=undefined}
+  cancel(){this.#view++;this.#plan=undefined;this.#paged.cancel()}
 }

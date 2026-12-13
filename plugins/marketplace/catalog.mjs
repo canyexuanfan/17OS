@@ -186,8 +186,8 @@ export async function fetchVerifiedCatalog(source,timeoutMs,admit=admitCatalog,f
   throw lastError??Error('market source unavailable')
 }
 
-export function admitCatalog(bytes,source,now=Date.now()){
-  if(!Buffer.isBuffer(bytes)||bytes.length>CATALOG_LIMIT)throw Error('invalid catalog length')
+export function readSignedCatalog(bytes,source,limit=CATALOG_LIMIT){
+  if(!Buffer.isBuffer(bytes)||bytes.length>limit)throw Error('invalid catalog length')
   const item=JSON.parse(bytes.toString('utf8'))
   if(!sameKeys(item,'keyId,payload,schema,signature')||item.schema!==2||typeof item.keyId!=='string'||
     typeof item.payload!=='string'||typeof item.signature!=='string'||
@@ -198,7 +198,11 @@ export function admitCatalog(bytes,source,now=Date.now()){
   const der=Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),raw])
   if(raw.length!==32||signature.length!==64||!verify(null,payload,createPublicKey({key:der,format:'der',type:'spki'}),signature))
     throw Error('invalid catalog signature')
-  const catalog=JSON.parse(payload.toString('utf8'))
+  return JSON.parse(payload.toString('utf8'))
+}
+
+export function admitCatalog(bytes,source,now=Date.now()){
+  const catalog=readSignedCatalog(bytes,source)
   if(!sameKeys(catalog,'expiresAt,issuedAt,releases,schema,sequence')||catalog.schema!==2||
     !Number.isSafeInteger(catalog.sequence)||catalog.sequence<1||!Array.isArray(catalog.releases)||catalog.releases.length>256)
     throw Error('invalid catalog metadata')
