@@ -119,7 +119,7 @@ export function platformNavigation({move,show,showSettings,openMarketRoute,runPl
       {title:'设置 · 关于和更新',sub:marketEnabled?'查看当前版本信息，检查系统与插件市场更新':'查看系统版本，或在此一键安装官方插件市场',icon:ICONS.info,keywords:'about update version market 关于 更新 版本 内核 安装插件市场',run:()=>{move('settings');showSettings('about')}},
       {title:rail.inert?'展开左侧导航栏':'收起左侧导航栏',sub:'显示或收起左侧导航图标栏',icon:ICONS.rail,kbd:'Ctrl B',keywords:'sidebar rail 导航 侧栏',run:()=>logo.click()},
       {title:'打开通知中心',sub:'查看插件安装、升级与系统提示记录',icon:ICONS.bell,keywords:'notifications notice 通知 消息',run:()=>openNotices(bell)},
-      {title:'返回工作台',sub:'回到主界面与工作区面板',icon:ICONS.home,keywords:'home 首页 主页 起始台 工作台 返回',run:()=>move(undefined)},
+      {title:'返回首页工作台',sub:'回到主界面与 AI 对话工作台',icon:ICONS.home,keywords:'home 首页 主页 起始台 工作台 返回',run:()=>move(undefined,{forceHome:true})},
       ...pluginActions.filter(action=>action.point==='command'||action.point==='search'&&paletteInput.value.trim())
         .map(action=>({title:action.title,sub:'插件功能',icon:ICONS.market,keywords:'',
           run:()=>runPluginAction({...action.lease,id:action.id})})),
@@ -295,13 +295,18 @@ export function platformNavigation({move,show,showSettings,openMarketRoute,runPl
 
   // Primary Minimal Core surface routes (Home, Settings)
   const pageRoutes=[['home',byId('home')],['settings',byId('settings')]]
+  let onHomeStage=true
   for(const [name,...controls] of pageRoutes){
     for(const control of controls){
       if(!control)continue
       control.addEventListener('click',()=>{
         closePalette(false)
         closeNotices(false)
-        move(name==='home'||name===current?undefined:name)
+        if(name==='home'){
+          move(undefined,{forceHome:true})
+          return
+        }
+        move(name===current?undefined:name)
       })
     }
   }
@@ -346,11 +351,16 @@ export function platformNavigation({move,show,showSettings,openMarketRoute,runPl
     }
   })
 
-  function select(view){
+  function select(view,isOnHomeTab=onHomeStage){
     current=view
+    onHomeStage=Boolean(isOnHomeTab)
     for(const [name,...controls] of pageRoutes){
       for(const control of controls){
-        if(control)control.setAttribute('aria-pressed',String(name===(view??'home')))
+        if(!control)continue
+        const pressed=name==='home'
+          ?(!view&&onHomeStage)
+          :(name===view)
+        control.setAttribute('aria-pressed',String(Boolean(pressed)))
       }
     }
     const marketRail=document.querySelector('[data-market-rail="1"]')

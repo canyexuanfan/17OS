@@ -340,11 +340,13 @@ header img {
   background: var(--line-strong);
 }
 
-body.is-dock-resizing {
+body.is-dock-resizing,
+body.is-dock-dragging {
   user-select: none !important;
 }
 
-body.is-dock-resizing iframe {
+body.is-dock-resizing iframe,
+body.is-dock-dragging iframe {
   pointer-events: none !important;
 }
 

@@ -193,40 +193,57 @@ export function moveWorkspacePanel(layout, instance, location) {
   return moved && tidy({ ...moved, active: tab });
 }
 
-export function openWorkspacePanelInHomeArea(layout, page, id, area = 'right', targetGroupId = null) {
-  const home = layout.tabs.find((item) => item.id === conversationTab);
-  if (!home || !['right', 'bottom', 'main'].includes(area)) return undefined;
+export function openWorkspacePanelInTabArea(
+  layout,
+  page,
+  id,
+  area = 'right',
+  targetGroupId = null,
+  targetTabId = layout.active,
+) {
+  const destTab =
+    layout.tabs.find((item) => item.id === targetTabId) ??
+    layout.tabs.find((item) => item.id === conversationTab);
+  if (!destTab || !['right', 'bottom', 'main'].includes(area)) return undefined;
+  const destId = destTab.id;
   const existing = layout.tabs.flatMap(tabPanels).find((panel) => panelKey(panel) === panelKey(page));
 
   if (existing) {
-    if (area === 'main' && targetGroupId && mainGroups(home.main).some((g) => g.id === targetGroupId)) {
+    if (existing.instance === conversationTab) return undefined;
+    if (area === 'main' && targetGroupId && mainGroups(destTab.main).some((g) => g.id === targetGroupId)) {
       const moved = moveDockPanel(layout, existing.instance, {
-        tab: conversationTab,
+        tab: destId,
         area: 'main',
         group: targetGroupId,
       });
-      return moved && tidy({ ...moved, active: conversationTab });
+      return moved && tidy({ ...moved, active: destId });
     }
-    return moveWorkspacePanel(layout, existing.instance, area);
+    return moveWorkspacePanelToDropZone(layout, existing.instance, {
+      kind: 'area',
+      area,
+      tabId: destId,
+      ...(targetGroupId ? { groupId: targetGroupId } : {}),
+    });
   }
 
   const panel = { packageId: page.packageId, panelId: page.panelId, instance: id };
   let nextTabs;
   if (area === 'right' || area === 'bottom') {
-    const prevGroup = home[area];
-    const groupId = prevGroup?.id ?? 'conversation-' + area;
+    const prevGroup = destTab[area];
+    const groupId = prevGroup?.id ?? destId.slice(0, 48) + '-' + area;
     const nextGroup = {
       kind: 'group',
       id: groupId,
       panels: [...(prevGroup?.panels ?? []), panel],
       active: panel.instance,
     };
-    nextTabs = layout.tabs.map((item) => (item === home ? { ...home, [area]: nextGroup } : item));
+    nextTabs = layout.tabs.map((item) => (item === destTab ? { ...destTab, [area]: nextGroup } : item));
   } else {
-    const groups = mainGroups(home.main);
+    const groups = mainGroups(destTab.main);
+    const primaryNonHomeGroupId = destId !== conversationTab ? groups[0]?.id : null;
     const chosenGroup =
       (targetGroupId && groups.find((g) => g.id === targetGroupId && !g.panels.some(isConversation))) ||
-      groups.find((g) => !g.panels.some(isConversation)) ||
+      groups.find((g) => !g.panels.some(isConversation) && g.id !== primaryNonHomeGroupId) ||
       null;
     if (chosenGroup) {
       function appendToGroup(node) {
@@ -236,80 +253,77 @@ export function openWorkspacePanelInHomeArea(layout, page, id, area = 'right', t
         if (node.id !== chosenGroup.id) return node;
         return { ...node, panels: [...node.panels, panel], active: panel.instance };
       }
-      nextTabs = layout.tabs.map((item) => (item === home ? { ...home, main: appendToGroup(home.main) } : item));
+      nextTabs = layout.tabs.map((item) => (item === destTab ? { ...destTab, main: appendToGroup(destTab.main) } : item));
     } else {
-      if (mainDepth(home.main) >= 5) return undefined;
-      const splitGroupId = targetGroupId && !groups.some((g) => g.id === targetGroupId)
-        ? targetGroupId
-        : 'conversation-col-' + id.slice(0, 8);
+      if (mainDepth(destTab.main) >= 5) return undefined;
+      const splitGroupId =
+        targetGroupId && !groups.some((g) => g.id === targetGroupId)
+          ? targetGroupId
+          : destId.slice(0, 36) + '-col-' + id.slice(0, 8);
       const colCount = groups.length + 1;
       const ratio = clamp(Number(((colCount - 1) / colCount).toFixed(3)), 0.2, 0.8);
       const nextMain = {
         kind: 'split',
         axis: 'horizontal',
         ratio,
-        first: home.main,
+        first: destTab.main,
         second: grouped(splitGroupId, [panel]),
       };
-      nextTabs = layout.tabs.map((item) => (item === home ? { ...home, main: nextMain } : item));
+      nextTabs = layout.tabs.map((item) => (item === destTab ? { ...destTab, main: nextMain } : item));
     }
   }
   return readDockLayout({
     ...layout,
-    active: conversationTab,
+    active: destId,
     tabs: nextTabs,
   });
 }
 
-export function splitWorkspaceHomeColumn(layout, page, id) {
-  const home = layout.tabs.find((item) => item.id === conversationTab);
-  if (!home || mainDepth(home.main) >= 5) return undefined;
-  const groups = mainGroups(home.main);
-  const newGroupId = 'conversation-col-' + id.slice(0, 8);
+export function openWorkspacePanelInHomeArea(layout, page, id, area = 'right', targetGroupId = null) {
+  return openWorkspacePanelInTabArea(layout, page, id, area, targetGroupId, conversationTab);
+}
+
+export function splitWorkspaceTabMain(layout, page, id, targetTabId = layout.active, side = 'right') {
+  const destTab =
+    layout.tabs.find((item) => item.id === targetTabId) ??
+    layout.tabs.find((item) => item.id === conversationTab);
+  if (!destTab || mainDepth(destTab.main) >= 5) return undefined;
+  const destId = destTab.id;
+  const groups = mainGroups(destTab.main);
+  const newGroupId = destId.slice(0, 36) + '-col-' + id.slice(0, 8);
+  const isVertAxis = side === 'top' || side === 'bottom';
+  const putFirst = side === 'left' || side === 'top';
   const colCount = groups.length + 1;
-  const ratio = clamp(Number(((colCount - 1) / colCount).toFixed(3)), 0.2, 0.8);
+  const ratio = putFirst
+    ? clamp(Number((1 / colCount).toFixed(3)), 0.2, 0.8)
+    : clamp(Number(((colCount - 1) / colCount).toFixed(3)), 0.2, 0.8);
+  const axis = isVertAxis ? 'vertical' : 'horizontal';
   const existing = layout.tabs.flatMap(tabPanels).find((panel) => panelKey(panel) === panelKey(page));
 
   if (existing) {
-    const staged = {
-      ...layout,
-      tabs: layout.tabs.map((item) =>
-        item === home
-          ? {
-              ...home,
-              main: {
-                kind: 'split',
-                axis: 'horizontal',
-                ratio,
-                first: home.main,
-                second: grouped(newGroupId),
-              },
-            }
-          : item
-      ),
-    };
-    const moved = moveDockPanel(staged, existing.instance, {
-      tab: conversationTab,
-      area: 'main',
-      group: newGroupId,
+    if (existing.instance === conversationTab) return undefined;
+    return moveWorkspacePanelToDropZone(layout, existing.instance, {
+      kind: 'split-main',
+      side,
+      tabId: destId,
     });
-    return moved && tidy({ ...moved, active: conversationTab });
   }
 
   const panel = { packageId: page.packageId, panelId: page.panelId, instance: id };
+  const newGroup = grouped(newGroupId, [panel]);
   return readDockLayout({
     ...layout,
-    active: conversationTab,
+    active: destId,
     tabs: layout.tabs.map((item) =>
-      item === home
+      item === destTab
         ? {
-            ...home,
+            ...destTab,
             main: {
               kind: 'split',
-              axis: 'horizontal',
+              axis,
               ratio,
-              first: home.main,
-              second: grouped(newGroupId, [panel]),
+              first: putFirst ? newGroup : destTab.main,
+              second: putFirst ? destTab.main : newGroup,
             },
           }
         : item
@@ -317,9 +331,127 @@ export function splitWorkspaceHomeColumn(layout, page, id) {
   });
 }
 
-export function updateHomeMainSplitRatio(layout, splitPath, nextRatio) {
+export function splitWorkspaceHomeColumn(layout, page, id) {
+  return splitWorkspaceTabMain(layout, page, id, conversationTab, 'right');
+}
+
+export function moveWorkspacePanelToDropZone(layout, instance, zone) {
+  if (!zone || typeof zone !== 'object' || instance === conversationTab) return undefined;
+  const source = layout.tabs.find((tab) => tabPanels(tab).some((panel) => panel.instance === instance));
+  if (!source) return undefined;
+
+  if (zone.kind === 'tab') {
+    return moveWorkspacePanel(layout, instance, 'tab');
+  }
+
+  let destId = zone.tabId || layout.active || conversationTab;
+  let destTab = layout.tabs.find((item) => item.id === destId);
+  if (!destTab) {
+    destId = conversationTab;
+    destTab = layout.tabs.find((item) => item.id === conversationTab);
+  }
+  if (!destTab) return undefined;
+
+  // If moving the SOLE panel of a non-Home tab into right/bottom/split without another panel on that tab, dock into Home
+  if (source.id === destId && destId !== conversationTab && tabPanels(source).length <= 1) {
+    destId = conversationTab;
+    destTab = layout.tabs.find((item) => item.id === conversationTab);
+    if (!destTab) return undefined;
+  }
+
+  if (zone.kind === 'group' && zone.groupId) {
+    const area = zone.area || (destTab.right?.id === zone.groupId ? 'right' : destTab.bottom?.id === zone.groupId ? 'bottom' : 'main');
+    const moved = moveDockPanel(layout, instance, {
+      tab: destId,
+      area,
+      group: zone.groupId,
+    });
+    return moved && tidy({ ...moved, active: destId });
+  }
+
+  if (zone.kind === 'split-main') {
+    const side = ['left', 'right', 'top', 'bottom'].includes(zone.side) ? zone.side : 'right';
+    // Prevent splitting a single-panel main group against itself when no other panel remains in main
+    const mainPanels = mainGroups(destTab.main).flatMap((g) => g.panels);
+    if (destTab === source && mainPanels.length === 1 && mainPanels[0]?.instance === instance) {
+      return selectWorkspaceTab(layout, destId);
+    }
+    if (mainDepth(destTab.main) >= 5) return undefined;
+    const axis = side === 'top' || side === 'bottom' ? 'vertical' : 'horizontal';
+    const putFirst = side === 'left' || side === 'top';
+    const newGroupId = destId.slice(0, 32) + '-split-' + instance.slice(0, 12) + '-' + side;
+    const emptyGroup = grouped(newGroupId);
+    const staged = {
+      ...layout,
+      tabs: layout.tabs.map((item) =>
+        item === destTab
+          ? {
+              ...destTab,
+              main: {
+                kind: 'split',
+                axis,
+                ratio: 0.5,
+                first: putFirst ? emptyGroup : destTab.main,
+                second: putFirst ? destTab.main : emptyGroup,
+              },
+            }
+          : item
+      ),
+    };
+    const moved = moveDockPanel(staged, instance, {
+      tab: destId,
+      area: 'main',
+      group: newGroupId,
+    });
+    return moved && tidy({ ...moved, active: destId });
+  }
+
+  if (zone.kind === 'area') {
+    const area = zone.area;
+    if (!['right', 'bottom', 'main'].includes(area)) return undefined;
+    if (destId === conversationTab && !zone.groupId) {
+      return moveWorkspacePanel(layout, instance, area);
+    }
+    let staged = layout;
+    let groupId = zone.groupId || destId.slice(0, 40) + '-' + area;
+    if (area === 'main') {
+      const groups = mainGroups(destTab.main);
+      const existingGroup = zone.groupId ? groups.find((g) => g.id === zone.groupId) : null;
+      if (existingGroup) {
+        groupId = existingGroup.id;
+      } else {
+        if (mainDepth(destTab.main) >= 5) return undefined;
+        groupId = destId.slice(0, 32) + '-main-' + instance.slice(0, 12);
+        const nextMain = {
+          kind: 'split',
+          axis: 'horizontal',
+          ratio: 0.5,
+          first: destTab.main,
+          second: grouped(groupId),
+        };
+        staged = {
+          ...layout,
+          tabs: layout.tabs.map((item) => (item === destTab ? { ...destTab, main: nextMain } : item)),
+        };
+      }
+    } else if (destTab[area]) {
+      groupId = destTab[area].id;
+    }
+    const moved = moveDockPanel(staged, instance, {
+      tab: destId,
+      area,
+      group: groupId,
+    });
+    return moved && tidy({ ...moved, active: destId });
+  }
+
+  return undefined;
+}
+
+export function updateWorkspaceTabMainSplitRatio(layout, targetTabId, splitPath, nextRatio) {
   const clamped = Number(clamp(Number(nextRatio), 0.16, 0.84).toFixed(4));
   if (!Number.isFinite(clamped)) return undefined;
+  const destId = targetTabId || conversationTab;
   const steps = splitPath ? splitPath.split('.').filter(Boolean) : [];
   function patch(node, idx) {
     if (node.kind !== 'split') return node;
@@ -331,8 +463,12 @@ export function updateHomeMainSplitRatio(layout, splitPath, nextRatio) {
   }
   return readDockLayout({
     ...layout,
-    tabs: layout.tabs.map((tab) => (tab.id === conversationTab ? { ...tab, main: patch(tab.main, 0) } : tab)),
+    tabs: layout.tabs.map((tab) => (tab.id === destId ? { ...tab, main: patch(tab.main, 0) } : tab)),
   });
+}
+
+export function updateHomeMainSplitRatio(layout, splitPath, nextRatio) {
+  return updateWorkspaceTabMainSplitRatio(layout, conversationTab, splitPath, nextRatio);
 }
 
 export function closeWorkspacePanel(layout, instance) {
@@ -429,9 +565,9 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
 
   const hasRightGroup = groups.some((g) => g.area === 'right');
   const hasBottomGroup = groups.some((g) => g.area === 'bottom');
-  const showEmptyRight = onHomeTab && !hasRightGroup && Boolean(options.emptyRight);
-  const showEmptyBottom = onHomeTab && !hasBottomGroup && Boolean(options.emptyBottom);
-  const showEmptyMainSplit = onHomeTab && Boolean(options.emptyMainSplit);
+  const showEmptyRight = !hasRightGroup && Boolean(options.emptyRight);
+  const showEmptyBottom = !hasBottomGroup && Boolean(options.emptyBottom);
+  const showEmptyMainSplit = Boolean(options.emptyMainSplit);
 
   const rightOpen = hasRightGroup || showEmptyRight;
   const bottomOpen = hasBottomGroup || showEmptyBottom;
@@ -440,6 +576,8 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
   const bottomRatio = clamp(Number.isFinite(options.bottomRatio) ? options.bottomRatio : 0.32, 0.18, 0.68);
   const mainWidth = rightOpen ? Number(((1 - rightRatio) * 100).toFixed(3)) : 100;
   const mainHeight = bottomOpen ? Number(((1 - bottomRatio) * 100).toFixed(3)) : 100;
+  const primaryMainGroup = !onHomeTab ? groups.find((g) => g.area === 'main') : null;
+  const activePrimaryPackageId = primaryMainGroup?.active?.packageId ?? null;
 
   const rawCells = [];
   const splitters = [];
@@ -596,7 +734,7 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
   }
 
   const candidateMax =
-    onHomeTab && typeof options.maximizedGroupId === 'string' && options.maximizedGroupId
+    typeof options.maximizedGroupId === 'string' && options.maximizedGroupId
       ? rawCells.find((cell) => cell.id === options.maximizedGroupId && !(cell.kind === 'group' && isConversation(cell.active)))
       : null;
 
@@ -605,6 +743,10 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
       active,
       tabs,
       onHomeTab,
+      activePrimaryPackageId,
+      isSoloSinglePane: false,
+      mainWidth,
+      mainHeight,
       rightOpen,
       bottomOpen,
       maximizedGroupId: candidateMax.id,
@@ -616,11 +758,20 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
 
   const convCell = rawCells.find((cell) => cell.kind === 'group' && isConversation(cell.active));
   const panes = rawCells.filter((cell) => !(cell.kind === 'group' && isConversation(cell.active)));
+  const isSoloSinglePane =
+    !onHomeTab &&
+    panes.length === 1 &&
+    panes[0].kind === 'group' &&
+    panes[0].panels.length === 1;
 
   return {
     active,
     tabs,
     onHomeTab,
+    activePrimaryPackageId,
+    isSoloSinglePane,
+    mainWidth,
+    mainHeight,
     rightOpen,
     bottomOpen,
     maximizedGroupId: null,

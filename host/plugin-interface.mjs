@@ -2,6 +2,7 @@ import {CONTRIBUTION_RULES,HOST_CONTRIBUTION} from '../plugins/sdk/host-contribu
 import {admitAuthorContributions,AUTHOR_CONTRIBUTION_FILE,AUTHOR_VIEW_ARCHIVE_BYTES} from '../plugins/sdk/author-contribution.mjs'
 import {canonicalJson,sha256} from '../plugins/sdk/sign.mjs'
 import {isSettingsPlacementTarget,SETTINGS_PLACEMENT_FILE,SETTINGS_PLACEMENT_SCHEMA} from '../plugins/sdk/settings-placement.mjs'
+import {isValidViewIconPaths,VIEW_ICONS_FILE,VIEW_ICONS_SCHEMA} from '../plugins/sdk/view-icons.mjs'
 import {admitAuthorFrontend,AUTHOR_FRONTEND,AUTHOR_FRONTEND_FILE} from '../plugins/sdk/author-frontend.mjs'
 import {
   admitAuthorRuntime,
@@ -109,11 +110,12 @@ const projectionId=(prefix,id)=>prefix+'.'+sha256(id).slice(7)
 export function inspectAuthorPackage({envelope,...owner}){
   const {viewBytes,searchBytes,frontendBytes,runtimeBytes,contributionBytes,archive,entries,manifest}=envelope
   const placementBytes=entries?.find(entry=>entry.path===SETTINGS_PLACEMENT_FILE)?.data
-  if(!contributionBytes&&!viewBytes&&!searchBytes&&!frontendBytes&&!runtimeBytes&&!placementBytes){
+  const iconBytes=entries?.find(entry=>entry.path===VIEW_ICONS_FILE)?.data
+  if(!contributionBytes&&!viewBytes&&!searchBytes&&!frontendBytes&&!runtimeBytes&&!placementBytes&&!iconBytes){
     return {contributions:[],runtime:null}
   }
   const archiveBudget=runtimeBytes?AUTHOR_RUNTIME_ARCHIVE_BYTES:AUTHOR_VIEW_ARCHIVE_BYTES
-  if((viewBytes||searchBytes||frontendBytes||runtimeBytes||placementBytes)&&(!contributionBytes||archive.length>archiveBudget))
+  if((viewBytes||searchBytes||frontendBytes||runtimeBytes||placementBytes||iconBytes)&&(!contributionBytes||archive.length>archiveBudget))
     throw Error('插件交付档案超限或缺少贡献声明')
 
   const views=viewBytes?readProjection(viewBytes,'s17.desktop.text-views/1','views',24,validView):new Map()
@@ -205,7 +207,7 @@ export function inspectAuthorPackage({envelope,...owner}){
       const rView=runtime.views.get(id)
       if(point==='rail'||point==='global-tab'){
         if(!rView.target)throw Error('插件导航必须引用同包面板')
-        links.push({title:rView.title,target:rView.target,point})
+        links.push({id,title:rView.title,target:rView.target,point})
         continue
       }
       if(!rView.entry)throw Error('运行时视图必须提供 entry 模块路径')
@@ -237,7 +239,7 @@ export function inspectAuthorPackage({envelope,...owner}){
     const {title,body,target}=views.get(id)
     if(point==='rail'||point==='global-tab'){
       if(!target)throw Error('插件导航必须引用同包面板')
-      links.push({title,target,point})
+      links.push({id,title,target,point})
       continue
     }
     if(body===undefined)throw Error('插件视图必须提供文本正文')
@@ -267,6 +269,36 @@ export function inspectAuthorPackage({envelope,...owner}){
       }
       const page=settings.get(id)
       if(page)page.settingsTarget=target
+    }
+  }
+
+  if(iconBytes){
+    const icons=readProjection(iconBytes,VIEW_ICONS_SCHEMA,'icons',24,
+      row=>Object.keys(row).length===2&&isValidViewIconPaths(row.paths))
+    for(const [id,{paths}] of icons){
+      const contribution=declared.get(id)
+      if(contribution?.family!=='view'||
+        (!runtime?.views.has(id)&&!views.has(id))){
+        throw Error('插件视图图标声明必须引用同包视图贡献')
+      }
+      const cleanPaths=Object.freeze(paths.map(d=>d.trim()))
+      if(contribution.point==='rail'){
+        const link=links.find(item=>item.point==='rail'&&item.id===id)
+        const panel=link?panels.get(link.target):null
+        if(panel){
+          panel.railIcon=cleanPaths
+          if(!panel.iconPaths)panel.iconPaths=cleanPaths
+        }
+      }else if(contribution.point==='panel'){
+        const panel=panels.get(id)
+        if(panel){
+          panel.iconPaths=cleanPaths
+          if(panel.railTitle&&!panel.railIcon)panel.railIcon=cleanPaths
+        }
+      }else if(contribution.point==='settings'){
+        const page=settings.get(id)
+        if(page)page.iconPaths=cleanPaths
+      }
     }
   }
 

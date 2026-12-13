@@ -192,8 +192,10 @@ let homeDockState={
 }
 
 function syncHomeSpatialChrome(){
-  const onHome=!surface&&Boolean(homeDockState.onHomeTab)
-  if(homeSlotToggles)homeSlotToggles.hidden=!onHome
+  const inWorkspace=!surface
+  const onHome=inWorkspace&&Boolean(homeDockState.onHomeTab)
+  platform.select(surface,onHome)
+  if(homeSlotToggles)homeSlotToggles.hidden=!inWorkspace
   if(btnToggleLeft){
     const showLeft=onHome&&!homeDockState.hasMaximizedPane&&Boolean(homeLeftSidebarState.available)
     btnToggleLeft.hidden=!showLeft
@@ -204,14 +206,14 @@ function syncHomeSpatialChrome(){
     btnToggleLeft.setAttribute('aria-label',leftTip)
   }
   if(btnToggleBottom){
-    const bottomOpen=Boolean(onHome&&homeDockState.bottomOpen)
+    const bottomOpen=Boolean(inWorkspace&&homeDockState.bottomOpen)
     btnToggleBottom.setAttribute('aria-pressed',String(bottomOpen))
     const bottomTip=shellText(bottomOpen?'slot.bottomCollapseTip':'slot.bottomExpandTip')
     btnToggleBottom.title=bottomTip
     btnToggleBottom.setAttribute('aria-label',bottomTip)
   }
   if(btnToggleRight){
-    const rightOpen=Boolean(onHome&&homeDockState.rightOpen)
+    const rightOpen=Boolean(inWorkspace&&homeDockState.rightOpen)
     btnToggleRight.setAttribute('aria-pressed',String(rightOpen))
     const rightTip=shellText(rightOpen?'slot.rightCollapseTip':'slot.rightExpandTip')
     btnToggleRight.title=rightTip
@@ -597,7 +599,7 @@ function move(view,routeArg=false){
   surface=view
   if(view)dock.setVisible(false)
   parkSlotsForTransition(prevView,view)
-  platform.select(view)
+  platform.select(view,Boolean(homeDockState.onHomeTab))
 
   if(view==='market'){
     const initialRoute=routeArg===true?{kind:'plugin',tab:'community',drawer:true}:(routeArg||null)
@@ -618,6 +620,9 @@ function move(view,routeArg=false){
   }else{
     area.scrollTop=0
     dock.setVisible(true)
+    if(routeArg&&typeof routeArg==='object'&&routeArg.forceHome){
+      dock.selectHome()
+    }
   }
   syncHomeSpatialChrome()
   syncRailRunningIndicators()

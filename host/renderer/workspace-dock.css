@@ -66,6 +66,11 @@
   z-index: 6;
 }
 
+.workspace-dock > .dock-pane.is-solo-pane {
+  border-left: 0;
+  border-top: 0;
+}
+
 .dock-panel-controls {
   position: relative;
   display: flex;
@@ -76,6 +81,11 @@
   padding: 4px 8px;
   background: color-mix(in srgb, var(--raised) 74%, var(--paper));
   border-bottom: 1px solid var(--line);
+  cursor: grab;
+}
+
+.dock-panel-controls[hidden] {
+  display: none !important;
 }
 
 .dock-pane-tabs {
@@ -283,6 +293,24 @@
   font-size: calc(12.5 * 1rem / 14);
 }
 
+.dock-add-option-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.dock-add-option-left svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .dock-add-option:hover:enabled {
   background: var(--tint);
   color: var(--accent);
@@ -459,6 +487,81 @@
 .dock-resizer.is-dragging {
   background: color-mix(in srgb, var(--accent) 36%, transparent);
   color: var(--accent);
+}
+
+/* Pointer Drag-and-Drop Ghost & Live Spatial Drop-Zone Preview */
+.dock-drag-ghost {
+  position: fixed;
+  z-index: 999;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 280px;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+}
+
+.dock-drag-ghost-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: calc(12.5 * 1rem / 14);
+  font-weight: 660;
+}
+
+.dock-drag-ghost-main svg {
+  width: 14.5px;
+  height: 14.5px;
+  flex: none;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dock-drag-ghost-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-drag-ghost-hint {
+  font-size: calc(11 * 1rem / 14);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.dock-drop-preview {
+  position: absolute;
+  z-index: 40;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  transition: left 90ms var(--ease-out), top 90ms var(--ease-out), width 90ms var(--ease-out), height 90ms var(--ease-out);
+}
+
+.dock-drop-preview[hidden],
+.dock-drag-ghost-hint[hidden] {
+  display: none !important;
+}
+
+.dock-drop-preview-badge {
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: calc(12 * 1rem / 14);
+  font-weight: 650;
+  box-shadow: var(--shadow-card);
 }
 
 .dock-panel-details {
