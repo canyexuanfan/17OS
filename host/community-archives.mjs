@@ -14,6 +14,12 @@ export class CommunityArchives {
     return join(this.root,digest.slice(7)+'.s17plugin')
   }
 
+  async statKey(digest,limit=COMMUNITY_ARCHIVE_LIMIT){
+    const path=await this.#path(digest),entry=await lstat(path)
+    if(!entry.isFile()||entry.nlink!==1||entry.size<1||entry.size>limit)return null
+    return `${entry.dev}:${entry.ino}:${entry.size}:${entry.mtimeMs}:${entry.ctimeMs}`
+  }
+
   async read(digest,limit=COMMUNITY_ARCHIVE_LIMIT){
     const path=await this.#path(digest),entry=await lstat(path)
     if(!entry.isFile()||entry.nlink!==1||entry.size<1||entry.size>limit)

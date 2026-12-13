@@ -192,14 +192,35 @@ fn control(action: &str, profile: &str, expected: Option<&str>) -> io::Result<()
         .join("plugin-control")
         .join(profile);
     let _directory_handles = hold_path(&root, true)?;
-    let lease = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .share_mode(0)
-        .custom_flags(OPEN_REPARSE_POINT)
-        .open(root.join("control.lock"))?;
+    let lock_path = root.join("control.lock");
+    let mut lock_attempt = 0_u32;
+    let lease = loop {
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(&lock_path)
+        {
+            Ok(file) => break file,
+            // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33): wait bounded backoff up to ~2.4s
+            Err(error)
+                if matches!(error.raw_os_error(), Some(32 | 33)) && lock_attempt < 64 =>
+            {
+                let delay_ms = match lock_attempt {
+                    0..=3 => 4,
+                    4..=11 => 12,
+                    12..=27 => 25,
+                    _ => 45,
+                };
+                lock_attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            Err(error) => return Err(error),
+        }
+    };
     ordinary_file(&lease)?;
     let (current, body) = state(&root)?;
     let mut output = io::stdout().lock();

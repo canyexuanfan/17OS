@@ -280,7 +280,7 @@ export async function brandWindowsRuntime({ stage, iconBytes, version }) {
   await run(resolve(framework, 'csc.exe'), ['/nologo', '/noconfig', '/warnaserror', '/platform:x64', '/optimize+',
     '/reference:' + resolve(framework, 'System.dll'), '/reference:' + resolve(framework, 'System.Core.dll'),
     '/win32res:' + resources, '/out:' + editor, source], 20_000)
-  await run(editor, [target], 90_000)
+  await run(editor, [target], 360_000)
   return upstream
 }
 

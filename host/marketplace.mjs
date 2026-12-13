@@ -369,6 +369,7 @@ export class Marketplace {
   #view=0
   #directory
   #skinDirectory
+  #inspectedCache=new Map()
   constructor({store,source,skinSource=null,fetcher,archives,marketArchives,communityCatalog=new Map(),communitySkinCatalog=new Map(),
     catalogCache=null,skinCatalogCache=null,onDownloadProgress=null,now=Date.now}){
     this.store=store
@@ -612,25 +613,56 @@ export class Marketplace {
     return {revision:state.revision,settled:true,skins:out}
   }
   async dockContributions(live=()=>true){
-    const state=await this.store.read()
-    const verified=await this.#installedWitness(state.active).catch(()=>null)
-    const entries=installedDockContributions({installed:verified?.uiFiles?marketSummary(verified):null,enabled:state.enabled})
-    const authors=[...(state.community??[])].reverse()
-      .filter(row=>row.enabled&&isDeliveredPluginRecord(row))
-      .slice(0,AUTHOR_VIEW_PACKAGES+AUTHOR_RUNTIME_PACKAGES+64)
-    for(const entry of authors){
+    for(let attempt=0;attempt<4;attempt++){
+      const state=await this.store.read()
+      const verified=await this.#installedWitness(state.active).catch(()=>null)
+      const entries=installedDockContributions({installed:verified?.uiFiles?marketSummary(verified):null,enabled:state.enabled})
+      const authors=[...(state.community??[])].reverse()
+        .filter(row=>row.enabled&&isDeliveredPluginRecord(row))
+        .slice(0,AUTHOR_VIEW_PACKAGES+AUTHOR_RUNTIME_PACKAGES+64)
+      for(const entry of authors){
+        if(!live())return []
+        try{
+          entries.push(...(await this.#authorProjection(entry)).map(row=>publicProjection(row,entry)).filter(Boolean))
+        }catch{/* An unavailable author projection does not withdraw other packages. */}
+      }
+      if(!authors.length&&!verified)return entries
+      const after=await this.store.read()
+      if(after.revision===state.revision)return entries
       if(!live())return []
-      try{
-        entries.push(...(await this.#authorProjection(entry)).map(row=>publicProjection(row,entry)).filter(Boolean))
-      }catch{/* An unavailable author projection does not withdraw other packages. */}
     }
-    if((authors.length||verified)&&(await this.store.read()).revision!==state.revision)return []
-    return entries
+    return []
   }
   async #inspectStoredPlugin(entry){
     if(!this.archives)throw Error('插件签名档案库不可用')
     const byteBudget=entry.delivery===AUTHOR_DECLARATION?AUTHOR_VIEW_ARCHIVE_BYTES:
       entry.delivery===OFFICIAL_PLUGIN?OFFICIAL_PLUGIN_ARCHIVE_LIMIT:AUTHOR_RUNTIME_ARCHIVE_BYTES
+    const canMemo=typeof this.archives.statKey==='function'&&typeof entry.sha256==='string'&&
+      (entry.delivery!==OFFICIAL_PLUGIN||typeof entry.catalogDigest==='string')
+    let memoKey=null
+    if(canMemo){
+      const archStat=await this.archives.statKey(entry.sha256,byteBudget).catch(()=>null)
+      const catStat=entry.delivery===OFFICIAL_PLUGIN
+        ?await this.archives.statKey(entry.catalogDigest,CATALOG_LIMIT).catch(()=>null)
+        :'inline'
+      if(archStat&&catStat){
+        memoKey=[
+          entry.delivery,
+          entry.packageId,
+          entry.version,
+          entry.releaseId||'',
+          entry.signingKey||'',
+          entry.installedAt||0,
+          entry.sha256,
+          entry.catalogDigest||'',
+          entry.archiveSignature||'',
+          archStat,
+          catStat,
+        ].join('|')
+        const cached=this.#inspectedCache.get(memoKey)
+        if(cached)return cached
+      }
+    }
     const archive=await this.archives.read(entry.sha256,byteBudget)
     let verified
     if(entry.delivery===OFFICIAL_PLUGIN){
@@ -648,7 +680,15 @@ export class Marketplace {
       verified=verifyStoredCommunityArchive(entry,archive)
     }
     const inspected=inspectAuthorPackage(verified)
-    return {verified,contributions:inspected.contributions,runtime:inspected.runtime}
+    const out={verified,contributions:inspected.contributions,runtime:inspected.runtime}
+    if(memoKey){
+      if(this.#inspectedCache.size>=128){
+        const oldest=this.#inspectedCache.keys().next().value
+        if(oldest!==undefined)this.#inspectedCache.delete(oldest)
+      }
+      this.#inspectedCache.set(memoKey,out)
+    }
+    return out
   }
   async #authorProjection(entry){
     return (await this.#inspectStoredPlugin(entry)).contributions
@@ -670,55 +710,67 @@ export class Marketplace {
     return {revision:state.revision,packages:map}
   }
   async resolveRuntimePackage(packageId,live=()=>true){
-    const state=await this.store.read()
-    const entry=state.community?.find(row=>row.packageId===packageId&&row.enabled&&
-      (row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN))
-    if(!entry||!entry.uiActivation)return null
-    const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry)
-    if(!runtime||!live()||(await this.store.read()).revision!==state.revision||!live())return null
-    return {
-      revision:state.revision,
-      packageId:entry.packageId,
-      version:entry.version,
-      title:entry.title||entry.packageId,
-      publisher:verified.publisher,
-      signingKey:verified.signingKey,
-      sha256:entry.sha256,
-      activation:entry.uiActivation,
-      requestedPermissions:verified.requestedPermissions,
-      entries:verified.envelope.entries,
-      contributions,
-      runtime,
+    for(let attempt=0;attempt<4;attempt++){
+      const state=await this.store.read()
+      const entry=state.community?.find(row=>row.packageId===packageId&&row.enabled&&
+        (row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN))
+      if(!entry||!entry.uiActivation)return null
+      const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry)
+      if(!runtime||!live())return null
+      const after=await this.store.read()
+      if(!live())return null
+      if(after.revision===state.revision){
+        return {
+          revision:state.revision,
+          packageId:entry.packageId,
+          version:entry.version,
+          title:entry.title||entry.packageId,
+          publisher:verified.publisher,
+          signingKey:verified.signingKey,
+          sha256:entry.sha256,
+          activation:entry.uiActivation,
+          requestedPermissions:verified.requestedPermissions,
+          entries:verified.envelope.entries,
+          contributions,
+          runtime,
+        }
+      }
     }
+    return null
   }
   async listRuntimeProviders(capability,live=()=>true){
-    const state=await this.store.read()
-    const candidates=(state.community??[]).filter(row=>row.enabled&&
-      (row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN))
-    const providers=[]
-    for(const entry of candidates){
-      if(!live())return []
-      try{
-        const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry)
-        if(!runtime?.worker)continue
-        for(const item of contributions){
-          if(item.kind==='runtime-capability'&&item.capability===capability){
-            providers.push({
-              packageId:entry.packageId,
-              version:entry.version,
-              publisher:verified.publisher,
-              title:entry.title||entry.packageId,
-              contributionId:item.id,
-              capability:item.capability,
-              scope:item.scope,
-              methods:[...item.methods],
-            })
+    for(let attempt=0;attempt<4;attempt++){
+      const state=await this.store.read()
+      const candidates=(state.community??[]).filter(row=>row.enabled&&
+        (row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN))
+      const providers=[]
+      for(const entry of candidates){
+        if(!live())return []
+        try{
+          const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry)
+          if(!runtime?.worker)continue
+          for(const item of contributions){
+            if(item.kind==='runtime-capability'&&item.capability===capability){
+              providers.push({
+                packageId:entry.packageId,
+                version:entry.version,
+                publisher:verified.publisher,
+                title:entry.title||entry.packageId,
+                contributionId:item.id,
+                capability:item.capability,
+                scope:item.scope,
+                methods:[...item.methods],
+              })
+            }
           }
-        }
-      }catch{/* Withdrawn or unreadable package never advertises runtime capabilities. */}
+        }catch{/* Withdrawn or unreadable package never advertises runtime capabilities. */}
+      }
+      if(!candidates.length)return providers
+      const after=await this.store.read()
+      if(after.revision===state.revision)return providers
+      if(!live())return []
     }
-    if(candidates.length&&(await this.store.read()).revision!==state.revision)return []
-    return providers
+    return []
   }
   async #frontendGrant(binding,kind,live){
     const view=this.#view
@@ -827,7 +879,7 @@ export class Marketplace {
     }catch(error){this.#catalog=undefined;throw error}
     finally{this.#busy=false}
   }
-  async directoryPage(input,live=()=>true){
+  async directoryPage(input,live=()=>true,deadline){
     if(this.#busy)throw Error('market transaction is busy')
     this.#busy=true
     try{
@@ -838,11 +890,34 @@ export class Marketplace {
       const result=await this.#paged.read(input,watermark,async directory=>{
         if(matchesWatermark(directory,watermark))return
         await this.store.write({...state,watermark:{sequence:0,hash:'',...state.watermark,directory}},state)
-      },fresh)
+      },fresh,deadline)
       if(!fresh())throw Error('market view closed')
       if(!result.available)return result
       return {...result,rows:result.rows.map(row=>projectOfficialRelease(row.packageId+'@'+row.version,row))}
     }finally{this.#busy=false}
+  }
+
+  async findDirectoryRelease(packageId,version,live=()=>true){
+    if(isAuthorSkin(packageId))return
+    const deadline=AbortSignal.timeout(18000)
+    let cursor=null
+    do{
+      const page=await this.directoryPage({cursor,packageId:null,query:packageId},live,deadline)
+      if(!page.available)return
+      const latest=page.rows.find(row=>row.packageId===packageId)
+      if(latest){
+        if(!version||latest.version===version)return latest.supported!==false?latest:undefined
+        let historyCursor=null
+        do{
+          const history=await this.directoryPage({cursor:historyCursor,packageId,query:''},live,deadline)
+          const release=history.rows.find(row=>row.version===version&&row.supported!==false)
+          if(release)return release
+          historyCursor=history.next
+        }while(historyCursor)
+        return
+      }
+      cursor=page.next
+    }while(cursor)
   }
 
   #currentPage(witness,state){

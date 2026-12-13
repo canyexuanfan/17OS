@@ -570,6 +570,7 @@ function loadShellPluginAssets(){
 }
 const MARKET_PROVIDER_METHODS=Object.freeze([
   'market.catalog',
+  'market.directoryPage',
   'market.disable',
   'market.enable',
   'market.install',
@@ -766,6 +767,10 @@ const hostSystemProviders={
         if(method==='market.catalog'){
           return service.catalog(live)
         }
+        if(method==='market.directoryPage'){
+          if(!directoryPageRequest(params))throw Error('invalid market directory request')
+          return service.directoryPage(params,live)
+        }
         if(method==='market.install'){
           const targetPkg=typeof params?.packageId==='string'?params.packageId.trim():''
           const sourceUrl=typeof params?.sourceUrl==='string'?params.sourceUrl.trim():''
@@ -776,9 +781,12 @@ const hostSystemProviders={
             return {ok:true,status:plan.action,packageId:plan.packageId,version:plan.after}
           }
           if(!targetPkg)throw Error('missing target packageId')
+          const version=params?.version
+          if(version!==undefined&&(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)||
+            version.length>64||params?.scope==='community'))throw Error('invalid target version')
           const curStatus=await service.status(true)
           const found=findInstalledRecord(curStatus,targetPkg)
-          if(found&&params?.upgrade!==true){
+          if(found&&(version?version===found.item.version:params?.upgrade!==true)){
             if(found.item.enabled!==false){
               return {ok:true,status:'already-active',packageId:targetPkg,version:found.item.version}
             }
@@ -793,13 +801,16 @@ const hostSystemProviders={
             await commitMarketPlan(service,cPlan.id,live)
             return {ok:true,status:cPlan.action,packageId:cPlan.packageId,version:cPlan.after}
           }
-          const cat=await service.catalog(live)
-          const candidates=[...(cat.pluginReleases||[]),...(cat.skinReleases||[])]
-            .filter(r=>r.packageId===targetPkg&&r.supported!==false)
-            .sort((a,b)=>compareVersions(b.version,a.version))
-          const best=candidates[0]
+          let best=kind==='skin'?undefined:await service.findDirectoryRelease(targetPkg,version,live)
+          if(!best){
+            const cat=await service.catalog(live)
+            best=[...(cat.pluginReleases||[]),...(cat.skinReleases||[])]
+              .filter(r=>r.packageId===targetPkg&&r.supported!==false&&(!version||r.version===version))
+              .sort((a,b)=>compareVersions(b.version,a.version))[0]
+          }
           if(!best)throw Error(`官方插件市场目录中未找到 ${targetPkg}`)
           if(found&&compareVersions(best.version,found.item.version)<=0){
+            if(version&&version!==found.item.version)throw Error('此版本低于已安装版本，请使用回退功能')
             if(found.item.enabled===false){
               const enablePlan=await service.prepare('enable',targetPkg)
               await commitMarketPlan(service,enablePlan.id,live)

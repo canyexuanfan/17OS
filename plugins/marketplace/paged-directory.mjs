@@ -92,13 +92,13 @@ export class PagedDirectory {
     map.set(key,value)
     if(map.size>limit)map.delete(map.keys().next().value)
   }
-  async read(input,watermark,commit,live){
+  async read(input,watermark,commit,live,deadline=AbortSignal.timeout(18000)){
     if(!directoryPageRequest(input))throw Error('invalid market directory request')
     if(!this.url)return {available:false}
     if(this.#request)throw Error('market directory request is busy')
     const controller=new AbortController()
     this.#request=controller
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(18000)])
+    const signal=AbortSignal.any([controller.signal,deadline])
     const hosts=sourceApprovedHosts(this.source)
     const read=(url,limit)=>download(url,limit,signal,this.fetcher,hosts,limit)
     const check=()=>{signal.throwIfAborted();if(!live())throw Error('market view closed')}
