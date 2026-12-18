@@ -103,3 +103,4 @@ npm test
 - **极简宿主内核（开源）**：本仓库包含的桌面宿主核心、原生启动与事务安装器、以及底层协议与验签内核层采用 [Apache License 2.0](LICENSE) 开源许可。
 - **官方插件与扩展（闭源分发）**：官方出品的所有业务插件（含插件市场 UI、对话与会话、Agent 接入管理中心、全模态模型中心、凭据保险箱、基础运行环境、Git 版本管理、资源与任务诊断等）均为**闭源（Proprietary）专有软件**，仅以 Ed25519 数字签名的 `.s17plugin` 安装包形式分发给用户使用，不在公开仓库提供源代码。
 - **接入规范**：第三方插件与主题皮肤接入规范请以官方网站公开文档及 `plugins/sdk/` 协议定义为准。
+- **第三方开源许可与致谢**：桌面运行时（Electron / Chromium / Node.js / NSIS）、官方插件内集成的第三方开源组件（如 xterm.js、@lobehub/icons）以及社区开源项目致谢详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
