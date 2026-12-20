@@ -115,6 +115,12 @@ export class Marketplace {
   #inspectedCache=new Map()
   #catalogProofCache=new Map()
   #catalogProofTimer=null
+  #downloadCtrl=null
+  #beginDownloadSignal(){
+    this.#downloadCtrl?.abort()
+    this.#downloadCtrl=new AbortController()
+    return this.#downloadCtrl.signal
+  }
   constructor({store,source,skinSource=null,fetcher,archives,marketArchives,communityCatalog=new Map(),communitySkinCatalog=new Map(),
     catalogCache=null,skinCatalogCache=null,onDownloadProgress=null,now=Date.now}){
     this.store=store
@@ -701,7 +707,7 @@ export class Marketplace {
 
   async findDirectoryRelease(packageId,version,live=()=>true){
     if(isAuthorSkin(packageId))return
-    const deadline=AbortSignal.timeout(18000)
+    const deadline=this.#beginDownloadSignal()
     let cursor=null
     do{
       const page=await this.directoryPage({cursor,packageId:null,query:packageId},live,deadline)
@@ -849,7 +855,7 @@ export class Marketplace {
       const activeSource=plan.fromDedicatedSkinCatalog?this.skinSource:this.source
       const report=this.#progressReporter('market-install',plan.packageId,release.version)
       report?.({phase:'starting',downloadedBytes:0,totalBytes:release.archiveBytes})
-      const {archive,signature}=await acquireSkinRelease(release,AbortSignal.timeout(30000),this.fetcher,activeSource,report)
+      const {archive,signature}=await acquireSkinRelease(release,this.#beginDownloadSignal(),this.fetcher,activeSource,report)
       report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
       const installedAt=this.now()
       if(installedAt>=catalog.expires)throw Error('catalog expired during skin install')
@@ -954,7 +960,7 @@ export class Marketplace {
         if(prior.packageId!==plan.packageId||prior.version!==current.version||prior.signingKey!==release.signingKey||
           prior.publisher!==release.authorPublisher)throw Error('invalid rollback witness')
       }
-      const {archive,signature,verified}=await acquireOfficialPlugin(release,AbortSignal.timeout(30000),this.fetcher,this.source,report)
+      const {archive,signature,verified}=await acquireOfficialPlugin(release,this.#beginDownloadSignal(),this.fetcher,this.source,report)
       inspectAuthorPackage(verified)
       report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
       const installedAt=this.now()
@@ -1034,7 +1040,7 @@ export class Marketplace {
     const view=this.#view
     try{
       const state=await this.store.read()
-      const {envelope,...candidate}=await acquire(AbortSignal.timeout(20000))
+      const {envelope,...candidate}=await acquire(this.#beginDownloadSignal())
       if(!live()||view!==this.#view)throw Error('market view closed')
       if(candidate.kind==='deepseek-index'){
         if(expectedKind==='skin')throw Error('皮肤市场不支持导入插件生态索引，请切换到「插件市场」。')
@@ -1213,7 +1219,7 @@ export class Marketplace {
           throw Error('catalog changed before install')
         const report=this.#progressReporter('market-bootstrap',MARKETPLACE,release.version)
         report?.({phase:'starting',downloadedBytes:0,totalBytes:release.archiveBytes})
-        const {archive,signature,projection}=await acquireMarketplace(release,AbortSignal.timeout(30000),this.fetcher,this.source,report)
+        const {archive,signature,projection}=await acquireMarketplace(release,this.#beginDownloadSignal(),this.fetcher,this.source,report)
         report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
         if((plan.migration||marketInterfaceVersion(release.version))&&!projection.uiFiles)
           throw Error('this market release has no signed interface')
@@ -1296,6 +1302,8 @@ export class Marketplace {
     this.#catalog=undefined
     this.#skinCatalog=undefined
     this.#catalogProofCache.clear()
+    this.#downloadCtrl?.abort()
+    this.#downloadCtrl=undefined
     this.#paged.cancel()
     setTimeout(()=>{try{globalThis.gc?.()}catch{}},300).unref()
   }

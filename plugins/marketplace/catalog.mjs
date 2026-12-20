@@ -161,20 +161,82 @@ export async function download(url,limit,signal,fetcher=fetchCommunity,allowedHo
 
 export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=fetchCommunity,allowedHosts=null,maxBudget=MARKETPLACE_ARCHIVE_LIMIT,onProgress=null){
   if(!Array.isArray(urls)||!urls.length)throw Error('market source unavailable')
-  const totalMs=typeof signalOrTimeoutMs==='number'?signalOrTimeoutMs:24000
   const externalSignal=typeof signalOrTimeoutMs==='object'&&signalOrTimeoutMs?signalOrTimeoutMs:null
-  const perAttemptMs=urls.length===1?totalMs:Math.max(8000,Math.floor(totalMs/urls.length))
-  const sequence=fetcher===fetchCommunity&&urls.length>1?[...urls,urls[0]]:urls
-  let lastError
-  for(let idx=0;idx<sequence.length;idx++){
-    const url=sequence[idx]
+  externalSignal?.throwIfAborted?.()
+  if(urls.length===1){
+    const singleCtrl=new AbortController()
+    const sig=externalSignal?AbortSignal.any([externalSignal,singleCtrl.signal]):singleCtrl.signal
+    return await download(urls[0],limit,sig,fetcher,allowedHosts,maxBudget,onProgress)
+  }
+
+  // Zero total wall-clock timeout! Give primary (GitHub) a 1.4s head-start:
+  // If GitHub is fast (finishes or streams >= 384 KB/s within 1.4s), GitHub wins without touching COS.
+  // If GitHub is slow or stalled, race Tencent COS (#2) immediately so the faster source wins!
+  const racePair=urls.slice(0,2)
+  const fallbackUrls=urls.slice(2)
+  let primaryFast=false
+  let primaryStartedAt=Date.now()
+  let primaryBytes=0
+
+  const raceWinner=await new Promise((resolve)=>{
+    const ctrls=racePair.map(()=>new AbortController())
+    let settled=false,pending=0,lastErr
+    let backupTimer=null
+    const finish=(ok,val)=>{
+      if(settled)return
+      settled=true
+      if(backupTimer)clearTimeout(backupTimer)
+      for(const c of ctrls)c.abort()
+      resolve({ok,val})
+    }
+    const startCandidate=idx=>{
+      if(settled||idx>=racePair.length)return
+      pending++
+      const sig=externalSignal?AbortSignal.any([externalSignal,ctrls[idx].signal]):ctrls[idx].signal
+      const progressHook=idx===0
+        ?ev=>{
+            if(ev?.downloadedBytes>0){
+              primaryBytes=ev.downloadedBytes
+              const elapsed=Math.max(1,Date.now()-primaryStartedAt)
+              if((primaryBytes*1000)/elapsed>=384*1024)primaryFast=true
+            }
+            onProgress?.(ev)
+          }
+        :onProgress
+      download(racePair[idx],limit,sig,fetcher,allowedHosts,maxBudget,progressHook).then(
+        buf=>finish(true,buf),
+        err=>{
+          lastErr=err
+          pending--
+          if(idx===0&&!settled&&backupTimer){
+            clearTimeout(backupTimer)
+            backupTimer=null
+            startCandidate(1)
+            return
+          }
+          if(pending===0)finish(false,lastErr)
+        },
+      )
+    }
+    primaryStartedAt=Date.now()
+    startCandidate(0)
+    backupTimer=setTimeout(()=>{
+      backupTimer=null
+      if(!settled&&!primaryFast)startCandidate(1)
+    },1400)
+  })
+
+  if(raceWinner.ok)return raceWinner.val
+  externalSignal?.throwIfAborted?.()
+
+  let lastError=raceWinner.val
+  for(const url of fallbackUrls){
     externalSignal?.throwIfAborted?.()
-    if(idx>0)onProgress?.({phase:'retrying',downloadedBytes:0,totalBytes:limit,url})
-    const attemptSignal=externalSignal
-      ?AbortSignal.any([externalSignal,AbortSignal.timeout(perAttemptMs)])
-      :AbortSignal.timeout(perAttemptMs)
+    onProgress?.({phase:'retrying',downloadedBytes:0,totalBytes:limit,url})
+    const ctrl=new AbortController()
+    const sig=externalSignal?AbortSignal.any([externalSignal,ctrl.signal]):ctrl.signal
     try{
-      return await download(url,limit,attemptSignal,fetcher,allowedHosts,maxBudget,onProgress)
+      return await download(url,limit,sig,fetcher,allowedHosts,maxBudget,onProgress)
     }catch(error){
       lastError=error
       if(externalSignal?.aborted)throw error
@@ -183,21 +245,12 @@ export async function downloadFromMirrors(urls,limit,signalOrTimeoutMs,fetcher=f
   throw lastError??Error('market source unavailable')
 }
 
-export async function fetchVerifiedCatalog(source,timeoutMs,admit=admitCatalog,fetcher=fetchCommunity,now=Date.now()){
+export async function fetchVerifiedCatalog(source,_timeoutMs,admit=admitCatalog,fetcher=fetchCommunity,now=Date.now()){
   const urls=resolveCatalogUrls(source)
   if(!urls.length)throw Error('market source unavailable')
   const hosts=sourceApprovedHosts(source)
-  const perAttemptMs=urls.length===1?timeoutMs:Math.max(4000,Math.floor(timeoutMs/urls.length))
-  let lastError
-  for(const url of urls){
-    try{
-      const bytes=await download(url,CATALOG_LIMIT,AbortSignal.timeout(perAttemptMs),fetcher,hosts)
-      return admit(bytes,source,now)
-    }catch(error){
-      lastError=error
-    }
-  }
-  throw lastError??Error('market source unavailable')
+  const bytes=await downloadFromMirrors(urls,CATALOG_LIMIT,null,fetcher,hosts,CATALOG_LIMIT)
+  return admit(bytes,source,now)
 }
 
 export function readSignedCatalog(bytes,source,limit=CATALOG_LIMIT){

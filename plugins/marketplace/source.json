@@ -2,16 +2,19 @@
   "catalogUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/catalog.json",
   "catalogUrls": [
     "https://raw.githubusercontent.com/canyexuanfan/17OS/market/catalog.json",
+    "https://17os-1373237692.cos.ap-shanghai.myqcloud.com/catalog/catalog.json",
     "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json",
     "https://17os.hnwen17.top/dl/catalog/catalog.json"
   ],
   "packageBaseUrls": [
     "https://github.com/canyexuanfan/17OS/releases/download/{tag}/",
+    "https://17os-1373237692.cos.ap-shanghai.myqcloud.com/market/{tag}/",
     "https://17os.hnwen17.top/dl/market/{tag}/"
   ],
   "directoryUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/directory/index.json",
   "directoryUrls": [
     "https://raw.githubusercontent.com/canyexuanfan/17OS/market/directory/index.json",
+    "https://17os-1373237692.cos.ap-shanghai.myqcloud.com/directory/index.json",
     "https://17os.hnwen17.top/dl/directory/index.json"
   ],
   "catalogKeys": {

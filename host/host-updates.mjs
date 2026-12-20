@@ -109,16 +109,52 @@ function selectCatalogRelease(catalog,current){
 export async function fetchHostReleaseManifest(source,fetcher){
   const receive=source.schema===HOST_SOURCE?downloadHttpsBounded:download
   const urls=source.manifestUrls??[source.manifestUrl]
-  const perAttemptMs=urls.length===1?10000:6000
-  let lastError
-  for(const url of urls){
-    try{
-      return await receive(url,16384,AbortSignal.timeout(perAttemptMs),fetcher)
-    }catch(error){
-      lastError=error
-    }
+  if(urls.length<=1){
+    const ctrl=new AbortController()
+    return await receive(urls[0],16384,ctrl.signal,fetcher)
   }
-  throw lastError??Error('host release source unavailable')
+  // Prefer GitHub when fast; launch fast backup mirror after 1.2s head-start if primary hasn't completed
+  return await new Promise((resolve,reject)=>{
+    const ctrls=urls.map(()=>new AbortController())
+    const timers=[]
+    let settled=false,pending=0,lastErr
+    const finish=(ok,val)=>{
+      if(settled)return
+      settled=true
+      for(const t of timers)clearTimeout(t)
+      for(const c of ctrls)c.abort()
+      ok?resolve(val):reject(val)
+    }
+    const launch=idx=>{
+      if(settled||idx>=urls.length)return
+      pending++
+      receive(urls[idx],16384,ctrls[idx].signal,fetcher).then(
+        bytes=>finish(true,bytes),
+        err=>{
+          lastErr=err
+          pending--
+          if(idx+1<urls.length&&pending===0)launch(idx+1)
+          else if(pending===0&&idx+1>=urls.length)finish(false,lastErr??Error('host release source unavailable'))
+        },
+      )
+    }
+    launch(0)
+    for(let i=1;i<urls.length;i++){
+      timers.push(setTimeout(()=>{if(!settled)launch(i)},1200*i))
+    }
+  })
+}
+
+export const OFFICIAL_COS_ORIGIN='https://17os-1373237692.cos.ap-shanghai.myqcloud.com'
+export const GITHUB_FAST_THRESHOLD_BPS=2*1024*1024 // 2.0 MB/s: when both sources are fast, prefer GitHub
+
+export function isGithubDownloadUrl(rawUrl){
+  try{
+    const h=new URL(rawUrl).hostname.toLowerCase()
+    return h==='github.com'||h.endsWith('.githubusercontent.com')
+  }catch{
+    return false
+  }
 }
 
 export function resolveHostInstallerUrls(release,fileName){
@@ -130,12 +166,69 @@ export function resolveHostInstallerUrls(release,fileName){
   const hasAsset=validVersion(release?.version)&&typeof fileName==='string'&&/^[A-Za-z0-9._-]+$/.test(fileName)
   if(hasAsset){
     add(`https://github.com/canyexuanfan/17OS/releases/download/v${release.version}/${fileName}`)
+    add(`${OFFICIAL_COS_ORIGIN}/core/${release.version}/${fileName}`)
   }
   add(release?.url)
   if(hasAsset){
     add(`https://17os.hnwen17.top/dl/core/${release.version}/${fileName}`)
   }
   return list
+}
+
+export async function probeInstallerSpeed(source,url,fetcher,probeBytes=524288,windowMs=2600){
+  const ctrl=new AbortController()
+  const started=Date.now()
+  let bytes=0
+  const timer=setTimeout(()=>ctrl.abort(),windowMs)
+  try{
+    const res=await openHostReleaseInstaller(source,url,ctrl.signal,fetcher,{range:`bytes=0-${probeBytes-1}`})
+    if(!res?.body)return {url,ok:false,bytes:0,bps:0}
+    for await(const chunk of res.body){
+      bytes+=chunk.byteLength
+      if(bytes>=probeBytes){
+        ctrl.abort()
+        break
+      }
+    }
+  }catch{
+    // Aborted at windowMs or probeBytes completion — compute actual throughput from bytes received so far
+  }finally{
+    clearTimeout(timer)
+    ctrl.abort()
+  }
+  const elapsedMs=Math.max(15,Date.now()-started)
+  const bps=bytes>0?Math.round((bytes*1000)/elapsedMs):0
+  return {url,ok:bytes>0,bytes,bps}
+}
+
+export function rankProbedInstallerUrls(urls,probes,fastThresholdBps=GITHUB_FAST_THRESHOLD_BPS){
+  if(!Array.isArray(urls)||urls.length<=1)return [...(urls??[])]
+  const scoreMap=new Map(probes.map(p=>[p.url,p]))
+  const ghUrl=urls.find(isGithubDownloadUrl)
+  const ghBps=ghUrl?(scoreMap.get(ghUrl)?.bps??0):0
+  const fastestNonGh=Math.max(0,...urls.filter(u=>u!==ghUrl).map(u=>scoreMap.get(u)?.bps??0))
+  // Rule: Prefer fastest source; if BOTH are fast (GitHub >= fastThresholdBps and >= 55% of fastest mirror, or within 15%), prefer GitHub!
+  const preferGithub=Boolean(
+    ghUrl&&ghBps>0&&(
+      ghBps>=fastestNonGh*0.85||
+      (ghBps>=fastThresholdBps&&ghBps>=fastestNonGh*0.55)
+    ),
+  )
+  return [...urls].sort((a,b)=>{
+    if(preferGithub){
+      if(a===ghUrl)return -1
+      if(b===ghUrl)return 1
+    }
+    const diff=(scoreMap.get(b)?.bps??-1)-(scoreMap.get(a)?.bps??-1)
+    return diff!==0?diff:urls.indexOf(a)-urls.indexOf(b)
+  })
+}
+
+export async function selectFastestInstallerUrls(source,urls,fetcher,{probeBytes=524288,windowMs=2600}={}){
+  if(!Array.isArray(urls)||urls.length<=1)return [...(urls??[])]
+  const candidates=urls.slice(0,2)
+  const probes=await Promise.all(candidates.map(u=>probeInstallerSpeed(source,u,fetcher,probeBytes,windowMs)))
+  return rankProbedInstallerUrls(urls,probes)
 }
 
 export function openHostReleaseInstaller(source,url,signal,fetcher,extraHeaders){

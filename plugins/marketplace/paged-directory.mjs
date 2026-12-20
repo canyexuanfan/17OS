@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {admitCatalog,download,readSignedCatalog,resolveDirectoryUrls,sourceApprovedHosts} from './catalog.mjs'
+import {admitCatalog,downloadFromMirrors,readSignedCatalog,resolveDirectoryUrls,sourceApprovedHosts} from './catalog.mjs'
 import {fetchCommunity} from './community-network.mjs'
 import {parseCatalogUtcTime} from './market-catalog-time.mjs'
 import {isAuthorSkin} from './author-market-release.mjs'
@@ -93,29 +93,17 @@ export class PagedDirectory {
     map.set(key,value)
     if(map.size>limit)map.delete(map.keys().next().value)
   }
-  async read(input,watermark,commit,live,deadline=AbortSignal.timeout(18000)){
+  async read(input,watermark,commit,live,deadline){
     if(!directoryPageRequest(input))throw Error('invalid market directory request')
     if(!this.urls.length)return {available:false}
     if(this.#request)throw Error('market directory request is busy')
     const controller=new AbortController()
     this.#request=controller
-    const signal=AbortSignal.any([controller.signal,deadline])
+    const signal=deadline?AbortSignal.any([controller.signal,deadline]):controller.signal
     const hosts=sourceApprovedHosts(this.source)
-    const perUrlMs=this.urls.length>1?7000:18000
     const readFromDirectory=async(relativePath,limit)=>{
-      let lastErr
-      for(const base of this.urls){
-        signal.throwIfAborted()
-        const targetUrl=relativePath?new URL(relativePath,base).href:base
-        const attemptSig=AbortSignal.any([signal,AbortSignal.timeout(perUrlMs)])
-        try{
-          return await download(targetUrl,limit,attemptSig,this.fetcher,hosts,limit)
-        }catch(err){
-          lastErr=err
-          if(signal.aborted)throw err
-        }
-      }
-      throw lastErr??Error('market directory source unavailable')
+      const candidateUrls=this.urls.map(base=>relativePath?new URL(relativePath,base).href:base)
+      return await downloadFromMirrors(candidateUrls,limit,signal,this.fetcher,hosts,limit)
     }
     const check=()=>{signal.throwIfAborted();if(!live())throw Error('market view closed')}
     try{

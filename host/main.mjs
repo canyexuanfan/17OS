@@ -12,7 +12,7 @@ import {NativeControlStore} from './native-control-store.mjs'
 import {CommunityArchives} from './community-archives.mjs'
 import {lazyOfficialPluginSources} from './official-plugin-sources.mjs'
 import {MarketSearch} from './market-search.mjs'
-import {HOST_TARGETS,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,openHostReleaseInstaller,resolveHostInstallerUrls,verifyHostRelease} from './host-updates.mjs'
+import {HOST_TARGETS,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,openHostReleaseInstaller,resolveHostInstallerUrls,selectFastestInstallerUrls,verifyHostRelease} from './host-updates.mjs'
 import {platformInfo} from './platform-info.mjs'
 import {pluginInterface} from './plugin-interface.mjs'
 import {PluginRuntime,confirmToolDelegation} from './plugin-runtime.mjs'
@@ -371,7 +371,6 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     const finalInstaller=join(updatesDir,fileName)
     const partFile=finalInstaller+'.'+process.pid+'.part'
     await unlink(partFile).catch(()=>{})
-    const deadline=Date.now()+45*60*1000
     const startedAt=Date.now()
     let lastProgressAt=0
     const reportHostProgress=(phase,doneBytes,force=false)=>{
@@ -396,9 +395,13 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     let bytes=0,completed=false,lastNetErr
     const handle=await open(partFile,'w+',0o600)
     try{
-      const installerUrls=policy.source.schema==='s17.desktop.host-source/1'
+      const baseUrls=policy.source.schema==='s17.desktop.host-source/1'
         ?resolveHostInstallerUrls(release,fileName)
         :[release.url]
+      // Speed-probe GitHub vs Tencent COS: pick faster source; if both are fast, prefer GitHub!
+      const installerUrls=baseUrls.length>1
+        ?await selectFastestInstallerUrls(policy.source,baseUrls,chromiumFetcher).catch(()=>baseUrls)
+        :baseUrls
       const attempts=[]
       for(const u of installerUrls){
         if(chromiumFetcher)attempts.push({url:u,fetcher:chromiumFetcher})
@@ -408,16 +411,21 @@ route('os:host:install-update',noArgs,async(_,live)=>{
         if(chromiumFetcher)attempts.push({url:u,fetcher:chromiumFetcher})
       }
       for(let attempt=0;attempt<attempts.length;attempt++){
-        const remainingMs=deadline-Date.now()
-        if(remainingMs<=5000)throw Error('下载更新安装包超时，请检查网络连接后重试')
+        if(!live())break
         const {url:candidateUrl,fetcher:attemptFetcher}=attempts[attempt]
+        // Zero total download timeout! Only switch mirror if completely dead (0 bytes for 30s while backup mirrors remain).
+        const hasMoreAttempts=attempt+1<attempts.length
         const stallCtrl=new AbortController()
-        let stallTimer=setTimeout(()=>stallCtrl.abort(Error('下载连接响应缓慢，自动切换线路')),15000)
+        let stallTimer=hasMoreAttempts
+          ?setTimeout(()=>stallCtrl.abort(Error('下载连接无响应，自动切换更快线路')),30000)
+          :null
         const resetStall=()=>{
-          clearTimeout(stallTimer)
-          stallTimer=setTimeout(()=>stallCtrl.abort(Error('下载传输停滞，自动切换备用线路')),15000)
+          if(stallTimer)clearTimeout(stallTimer)
+          stallTimer=hasMoreAttempts
+            ?setTimeout(()=>stallCtrl.abort(Error('下载连接中断，自动切换备用线路')),30000)
+            :null
         }
-        const attemptSignal=AbortSignal.any([stallCtrl.signal,AbortSignal.timeout(remainingMs)])
+        const attemptSignal=stallCtrl.signal
         const rangeHeaders=bytes>0?{range:`bytes=${bytes}-`}:undefined
         if(attempt>0)reportHostProgress(bytes>0?'resuming':'retrying',bytes,true)
         try{
