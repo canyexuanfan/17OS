@@ -1,3 +1,6 @@
+import {createGuestClose} from './close-lifecycle.mjs'
+let closeBridge
+import {relayEdgeTips} from './guest-tooltip.mjs'
 // Runs inside the opaque market frame. The initial MessagePort comes only from the shell.
 const pending=new Map()
 const progressListeners=new Set()
@@ -64,8 +67,11 @@ function accept(event){
   if(event.source!==parent||event.data?.kind!=='market-start'||event.ports.length!==1)return
   window.removeEventListener('message',accept)
   port=event.ports[0]
+  closeBridge=createGuestClose(port)
+  relayEdgeTips(port)
   updateAppearance(event.data.appearance)
   port.onmessage=({data})=>{
+    if(data?.kind==='plugin-close')return closeBridge.receive(data)
     if(data?.kind==='market-appearance'){
       updateAppearance(data.appearance)
       return
@@ -105,6 +111,9 @@ async function mount({version,initialRoute,initialState}){
     'prepareCommunity','apply','search','verifiedSkins','cancel','copyText']
   const bridge=Object.freeze({
     ...Object.fromEntries(methods.map(method=>[method,(...args)=>request(method,...args)])),
+    getPrefs:()=>request('prefs-get').catch(()=>({})),
+    setPrefs:patch=>request('prefs-set',patch),
+    onBeforeClose:closeBridge.onBeforeClose,
     onDownloadProgress:listener=>{
       if(typeof listener!=='function')return ()=>{}
       progressListeners.add(listener)

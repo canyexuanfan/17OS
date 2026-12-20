@@ -298,6 +298,9 @@ export function inspectAuthorPackage({envelope,...owner}){
       }else if(contribution.point==='settings'){
         const page=settings.get(id)
         if(page)page.iconPaths=cleanPaths
+      }else{
+        const comp=companionViews.find(item=>item.contributionId===id)
+        if(comp)comp.iconPaths=cleanPaths
       }
     }
   }

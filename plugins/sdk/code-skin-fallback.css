@@ -1,0 +1,25 @@
+/*
+ * Decoupled Plugin-Side Code/Diff/Syntax Skin Token Fallback (Zero Hardcoded Hex/RGB)
+ * Ensures plugins consuming --code-*, --diff-*, and --syn-* work standalone on BOTH
+ * Host v0.1.50+ (native 82-token SHELL_SKIN_CSS_PROPS) and older Hosts (v0.1.27..v0.1.49).
+ */
+:root {
+  --s17-code-bg: var(--code-bg, color-mix(in srgb, var(--paper) 60%, var(--raised)));
+  --s17-code-gutter-fg: var(--code-gutter-fg, var(--muted));
+  --s17-code-active-line: var(--code-active-line, color-mix(in srgb, var(--accent) 9%, transparent));
+  --s17-code-selection: var(--code-selection, color-mix(in srgb, var(--accent) 22%, transparent));
+  --s17-code-cursor: var(--code-cursor, var(--accent));
+  --s17-code-indent-guide: var(--code-indent-guide, var(--line));
+  --s17-diff-add-bg: var(--diff-add-bg, color-mix(in srgb, var(--accent) 14%, var(--paper)));
+  --s17-diff-add-edge: var(--diff-add-edge, var(--accent));
+  --s17-diff-add-ink: var(--diff-add-ink, var(--accent));
+  --s17-diff-del-bg: var(--diff-del-bg, var(--danger-bg));
+  --s17-diff-del-edge: var(--diff-del-edge, var(--danger-edge));
+  --s17-diff-del-ink: var(--diff-del-ink, var(--danger-ink));
+  --s17-syn-keyword: var(--syn-keyword, color-mix(in srgb, var(--accent) 68%, var(--ink)));
+  --s17-syn-string: var(--syn-string, color-mix(in srgb, var(--accent) 46%, var(--ink)));
+  --s17-syn-comment: var(--syn-comment, var(--muted));
+  --s17-syn-number: var(--syn-number, var(--amber-ink));
+  --s17-syn-function: var(--syn-function, var(--accent));
+  --s17-syn-type: var(--syn-type, color-mix(in srgb, var(--accent) 82%, var(--ink-soft)));
+}

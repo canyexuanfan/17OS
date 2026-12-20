@@ -3,24 +3,35 @@ import {statfs} from 'node:fs/promises'
 import {performance} from 'node:perf_hooks'
 import {promisify} from 'node:util'
 
+import {cpus} from 'node:os'
+
+let logicalCores
+let previousWindows
 const runExec=promisify(execFile)
 const CACHE_TTL_MS=1800
 
 let cachedTree=null
 let inflightTree=null
 
-export function summarizeProcessRows(rows=[]){
-  const live=(Array.isArray(rows)?rows:[]).filter(row=>row&&row.role!=='sampler')
-  if(!live.length)return null
-  const sumField=key=>{
-    const valid=live.filter(row=>Number.isFinite(row[key])&&row[key]>=0)
+export function summarizeProcessRows(rows=[],platform=process.platform,processors){
+  const tree=(Array.isArray(rows)?rows:[]).filter(row=>row&&row.role!=='sampler')
+  if(!tree.length)return null
+  const image=tree.find(r=>r.role==='host')?.name?.toLowerCase()
+  const group=platform==='win32'&&image?tree.filter(r=>r.name?.toLowerCase()===image):tree
+  const cores=Number.isSafeInteger(processors)&&processors>0?processors:(logicalCores??=Math.max(1,cpus().length))
+  const sum=(list,key)=>{
+    const valid=list.filter(row=>Number.isFinite(row[key])&&row[key]>=0)
     return valid.length?valid.reduce((acc,row)=>acc+row[key],0):null
   }
+  const cpu=sum(group,'cpuPercentOfCore')
   return {
-    processes:live.length,
-    workingSetBytes:sumField('workingSetBytes'),
-    privateBytes:sumField('privateCommitBytes'),
-    privateWorkingSetBytes:sumField('privateWorkingSetBytes'),
+    processes:group.length,treeProcesses:tree.length,
+    workingSetBytes:sum(tree,'workingSetBytes'),
+    privateBytes:sum(tree,'privateCommitBytes'),
+    privateWorkingSetBytes:sum(group,'privateWorkingSetBytes'),
+    cpuPercent:cpu===null?null:Math.min(100,cpu/cores),
+    partialMemory:group.some(row=>!Number.isFinite(row.privateWorkingSetBytes)),
+    partialCpu:group.some(row=>!Number.isFinite(row.cpuPercentOfCore)),
   }
 }
 
@@ -41,34 +52,39 @@ function fallbackElectronMetrics(app){
 async function sampleWindowsProcessTree(rootPid){
   const script=[
     `$root=${Number(rootPid)};$self=$PID;`,
-    '$procs=Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,WorkingSetSize,PrivatePageCount;',
+    '$procs=Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property IDProcess,CreatingProcessID,ElapsedTime,WorkingSet,WorkingSetPrivate,PrivateBytes,PercentProcessorTime,Name;',
     '$byParent=@{};$byId=@{};',
-    'foreach($p in $procs){$id=[int]$p.ProcessId;$pp=[int]$p.ParentProcessId;$byId[$id]=$p;if(-not $byParent.ContainsKey($pp)){$byParent[$pp]=New-Object System.Collections.Generic.List[int]};$byParent[$pp].Add($id)};',
+    'foreach($p in $procs){$id=[int]$p.IDProcess;$pp=[int]$p.CreatingProcessID;$byId[$id]=$p;if(-not $byParent.ContainsKey($pp)){$byParent[$pp]=New-Object System.Collections.Generic.List[int]};$byParent[$pp].Add($id)};',
     'if(-not $byId.ContainsKey($root)){exit 1};',
     '$q=New-Object System.Collections.Generic.Queue[int];$seen=New-Object System.Collections.Generic.HashSet[int];',
-    '$q.Enqueue($root);[void]$seen.Add($root);$n=0;[int64]$ws=0;[int64]$pv=0;',
+    '$q.Enqueue($root);[void]$seen.Add($root);$n=0;',
     'while($q.Count -gt 0 -and $n -lt 256){$cur=$q.Dequeue();if($cur -eq $self){continue};',
-    '$row=$byId[$cur];if($null -eq $row){continue};$n++;$ws+=[int64]($row.WorkingSetSize);$pv+=[int64]($row.PrivatePageCount);',
-    'if($byParent.ContainsKey($cur)){foreach($c in $byParent[$cur]){if($c -eq $self){continue};$cr=$byId[$c];if($null -ne $cr -and ($null -eq $row.CreationDate -or $null -eq $cr.CreationDate -or $cr.CreationDate -ge $row.CreationDate) -and $seen.Add($c)){$q.Enqueue($c)}}}};',
-    'Write-Output "$n`t$ws`t$pv"',
+    '$row=$byId[$cur];if($null -eq $row){continue};$n++;',
+    '[pscustomobject]@{pid=$cur;created=$row.ElapsedTime;name=($row.Name -replace "#[0-9]+$","");workingSetBytes=$row.WorkingSet;privateCommitBytes=$row.PrivateBytes;privateWorkingSetBytes=$row.WorkingSetPrivate;ticks=$row.PercentProcessorTime}|ConvertTo-Json -Compress;',
+    'if($byParent.ContainsKey($cur)){foreach($c in $byParent[$cur]){if($c -eq $self){continue};$cr=$byId[$c];if($null -ne $cr -and ($null -eq $row.ElapsedTime -or $null -eq $cr.ElapsedTime -or $cr.ElapsedTime -ge $row.ElapsedTime) -and $seen.Add($c)){$q.Enqueue($c)}}}};',
+,
   ].join('')
   const psBin=process.env.SystemRoot
     ?`${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
     :'powershell.exe'
   const {stdout}=await runExec(psBin,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-Command',script],{
-    timeout:2500,
+    timeout:5000,
     maxBuffer:64*1024,
     windowsHide:true,
   })
-  const [countStr,wsStr,pvStr]=String(stdout||'').trim().split('\t')
-  const count=Number(countStr),ws=Number(wsStr),pv=Number(pvStr)
-  if(!Number.isSafeInteger(count)||count<1||!Number.isFinite(ws)||!Number.isFinite(pv))return null
-  return {
-    processes:count,
-    workingSetBytes:ws,
-    privateBytes:pv,
-    privateWorkingSetBytes:null,
-  }
+  const now=performance.now()
+  const counters=new Map()
+  const rows=stdout.trim().split(/\r?\n/).map(line=>{
+    const row=JSON.parse(line)
+    const key=row.pid+':'+row.created
+    counters.set(key,row.ticks)
+    const delta=row.ticks-(previousWindows?.counters.get(key)??Infinity)
+    row.cpuPercentOfCore=delta>=0&&now>previousWindows.at?delta/(now-previousWindows.at)/100:null
+    row.role=row.pid===rootPid?'host':'descendant'
+    return row
+  })
+  previousWindows={at:now,counters}
+  return summarizeProcessRows(rows)
 }
 
 async function samplePosixProcessTree(rootPid){
@@ -104,7 +120,7 @@ async function samplePosixProcessTree(rootPid){
   return {
     processes:visited.size,
     workingSetBytes,
-    privateBytes:workingSetBytes,
+    privateBytes:null,
     privateWorkingSetBytes:null,
   }
 }
@@ -139,14 +155,14 @@ export async function platformInfo(page,directory,app,{readResourceSnapshot=null
   if(typeof readResourceSnapshot==='function'){
     try{
       const snap=await readResourceSnapshot()
-      const summary=snap?.processes?summarizeProcessRows(snap.processes):null
+      const summary=snap?.processes?summarizeProcessRows(snap.processes,process.platform,snap.logicalProcessors):null
       if(summary)return summary
     }catch{}
   }
   const osTree=await sampleOsProcessTree(process.pid)
   if(osTree){
     const electronFallback=fallbackElectronMetrics(app)
-    if(osTree.processes>=electronFallback.processes)return osTree
+    if((osTree.treeProcesses??osTree.processes)>=electronFallback.processes)return osTree
   }
   return fallbackElectronMetrics(app)
 }

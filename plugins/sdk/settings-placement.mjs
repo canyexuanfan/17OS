@@ -1,6 +1,6 @@
 export const SETTINGS_PLACEMENT_FILE='host-settings-placement.v1.json'
 export const SETTINGS_PLACEMENT_SCHEMA='s17.desktop.settings-placement/1'
-export const SYSTEM_SETTINGS_TARGETS=Object.freeze(['general','shortcuts','storage','diagnostics','about'])
+export const SYSTEM_SETTINGS_TARGETS=Object.freeze(['general','placements','shortcuts','storage','diagnostics','about'])
 export const SETTINGS_CATEGORY_TARGETS=Object.freeze([
   'cat:runtime','cat:agent','cat:conversation','cat:devtools','cat:presets',
   'cat:network','cat:security','cat:extensions',

@@ -156,20 +156,49 @@ export function mountMarketUpdate({row,line,versionCell},{bridge,el,button,messa
     agree.focus()
   }
 
+  async function resolveLatestMarketRelease(){
+    if(typeof bridge.directoryPage==='function'){
+      try{
+        let cursor=null
+        const matches=[]
+        for(let step=0;step<16;step++){
+          const page=await bridge.directoryPage({cursor,packageId:null,query:marketPackage})
+          if(!page?.available)break
+          for(const row of (page.rows??[])){
+            if(row?.packageId===marketPackage&&row.supported!==false)matches.push(row)
+          }
+          if(matches.length||!page.next)break
+          cursor=page.next
+        }
+        if(matches.length){
+          const installed=typeof bridge.marketStatus==='function'?await bridge.marketStatus():null
+          const latest=matches.sort((a,b)=>compareVersions(b.version,a.version))[0]
+          return {latest,installed}
+        }
+      }catch{
+        // Fall back to legacy single-file catalog when paged directory is unavailable.
+      }
+    }
+    const {releases,status:installed}=await bridge.catalog()
+    const latest=(releases??[]).filter(release=>release.packageId===marketPackage&&release.supported)
+      .sort((a,b)=>compareVersions(b.version,a.version))[0]
+    return {latest,installed}
+  }
+
   async function checkForUpdate(){
     pending=true
     check.disabled=true
     enableBtn.disabled=true
     status.textContent=installedVer?shellText('marketUpdate.checking'):shellText('marketUpdate.fetching')
     try{
-      const {releases,status:installed}=await bridge.catalog()
+      const {latest,installed}=await resolveLatestMarketRelease()
       if(!row.isConnected)return
-      installedVer=installed.installed?.version??null
-      isEnabled=Boolean(installed.enabled)
-      hasInterface=Boolean(installed.marketUiAvailable)
-      syncStateDisplay()
-      const latest=releases.filter(release=>release.packageId===marketPackage&&release.supported)
-        .sort((a,b)=>compareVersions(b.version,a.version))[0]
+      if(installed){
+        installedVer=installed.installed?.version??null
+        isEnabled=Boolean(installed.enabled)
+        hasInterface=Boolean(installed.marketUiAvailable)
+        syncStateDisplay()
+      }
       if(!latest){finish(shellText('marketUpdate.noneAvailable'));return}
       if(installedVer&&hasInterface&&compareVersions(latest.version,installedVer)<=0){
         finish(isEnabled?shellText('marketUpdate.alreadyLatest'):shellText('marketUpdate.alreadyLatestDisabled'))

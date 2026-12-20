@@ -27,294 +27,6 @@ const matchesWatermark=(catalog,watermark)=>Boolean(catalog&&watermark&&
 const acceptsWatermark=(catalog,watermark)=>!watermark||catalog.sequence>watermark.sequence||
   matchesWatermark(catalog,watermark)
 
-const OFFICIAL_METADATA={
-  'shiqi.marketplace':{
-    title:'插件市场',
-    summary:'浏览、搜索并管理官方与第三方插件，支持版本升级、停用与一键回退。',
-    overview:[
-      '## 功能简介',
-      '插件市场为您提供统一的桌面扩展发现与版本管理界面，将**官方插件**与**第三方插件**分栏独立呈现，互不混排。',
-      '## 主要特性',
-      '- **官方与第三方严格分轨**：官方插件仅通过十七°OS 内嵌根公钥签名的官方目录发布；第三方插件由开发者独立托管并自签名，首次安装自动锁定作者公钥。',
-      '- **独立搜索进程**：检索词在受限独立进程中匹配，不阻塞主界面交互。',
-      '- **安全升级与回退**：保留上一已核验版本快照，升级后可随时一键回退或停用。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'核心扩展',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.warm':{
-    title:'宣纸暖白',
-    summary:'十七°OS 系统内置默认主题：温润宣纸暖白底色配松石青点缀，柔和护眼，适合日间长时间阅读、写作与代码协作。',
-    overview:[
-      '## 主题色彩与特点',
-      '采用十七°OS 标志性的温润宣纸暖白底色与松石青品牌点缀色，降低纯白背景刺眼感，让文字层级清晰温润，同时作为系统默认安全基线常驻可用。',
-      '## 细节与体验',
-      '- **高可读对比度**：所有正文、次级说明与强调按钮均通过 WCAG 2.1 AA 对比度自动核验。',
-      '- **系统内置默认合一**：无需重复下载安装，随时可在「我的皮肤」或「常规外观」一键切回。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.night':{
-    title:'玄墨夜青',
-    summary:'深邃玄黑墨底配碧玉夜青点缀，具备「沉墨外框 → 低眩光主岛 → 悬浮卡片」三级暗夜景深，深夜久看不刺眼。',
-    overview:[
-      '## 主题色彩与特点',
-      '专为夜间与暗光工作环境精调的三级景深深色主题：外框玄墨黑沉底、工作区浮岛与悬浮卡片层次分明，搭配莹润夜青强调色，避免纯黑高反差光晕感。',
-      '## 细节与体验',
-      '- **默认深色优先**：选中后立即进入深色模式，最低对比度 ≥ 6.64:1。',
-      '- **零权限纯外观包**：仅包含经过签名的色彩令牌配置，不申请任何系统权限。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.ocean':{
-    title:'深海极光',
-    summary:'深邃北极海蓝配极光流体壁纸、磨砂玻璃主岛、极光漂移动效与全胶囊圆润窗控，沉浸感十足。',
-    overview:[
-      '## 主题特点（Rich Skin v1.1 动态壁纸与形态皮肤）',
-      '- **内置极光波纹矢量壁纸 + 磨砂玻璃浮岛**：自带本地极光流体壁纸图层与半透明毛玻璃主岛，零外网请求即可呈现深海景深。',
-      '- **极光漂移动效 + 胶囊窗控簇**：搭载低功耗 GPU `aurora-drift` 环境极光呼吸动效（开启减少动画时自动静止），并将按钮与顶栏窗控簇统一重塑为圆润胶囊形态。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.obsidian':{
-    title:'曜石霓虹',
-    summary:'黑曜石赛博网格背景融合霓虹脉冲光效、斜切机甲棱角控件与发光边框主岛，极具未来终端氛围。',
-    overview:[
-      '## 主题特点（Rich Skin v1.1 赛博机甲形态皮肤）',
-      '- **赛博网格背景 + 霓虹脉冲动效**：主画布与浮岛呈现精密紫晶赛博网格与底部 `cyber-pulse` 呼吸光晕。',
-      '- **斜切棱角窗控与发光主岛**：全局按钮、顶栏窗控与侧栏采用 `cyber-cut` 45° 机甲斜切多边形轮廓与 `neon-frame` 霓虹描边主岛。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.nordic':{
-    title:'北欧雾蓝',
-    summary:'斯堪的纳维亚冰川晨雾浅色与峡湾深色双模式主题，干净清爽、现代理性。',
-    overview:[
-      '## 主题特点',
-      '日间冰川雾蓝白底色配皇室蓝，夜间平滑过渡至静谧峡湾夜蓝，支持浅色/深色双模式切换。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.sakura':{
-    title:'樱粉微光',
-    summary:'自带春樱花瓣微光壁纸、丝绸流光动效、圆润珠点窗控与悬浮玻璃侧栏，轻盈灵动且高对比度清晰可读。',
-    overview:[
-      '## 主题特点（Rich Skin v1.1 双模式壁纸与圆珠窗控皮肤）',
-      '- **双模式春樱花瓣矢量壁纸**：内置日间春樱瓷白与夜间晚樱丝绒两套专属本地壁纸及遮罩层，兼顾唯美纹理与高对比阅读。',
-      '- **圆珠窗控 + 悬浮侧栏 + 弹跳微交互**：顶栏窗控与侧栏按钮重塑为精致圆珠形态（`orb-dots` + `floating-dock`），悬停自带轻盈微弹反馈。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.forest':{
-    title:'松林苔影',
-    summary:'汲取雨后冷杉与青苔色泽的自然森系双模式主题，舒缓眼部压力，带来沉静呼吸感。',
-    overview:[
-      '## 主题特点',
-      '日间苔藓雾绿纸面配冷杉深绿，夜间化作幽静夜林与新叶翠绿，适合长时间深度写作与调研。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.skin.amber':{
-    title:'琥珀拿铁',
-    summary:'复古羊皮卷与烘焙浓缩咖啡色调的人文书卷风双模式主题，温暖醇厚、质感十足。',
-    overview:[
-      '## 主题特点',
-      '日间醇厚羊皮纸米色配焦糖赤陶，夜间深烘浓缩咖啡暗色配暖琥珀金，大幅减少蓝光刺激。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'主题外观',
-    requestedPermissions:[],
-  },
-  'shiqi.conversation':{
-    title:'对话工作台',
-    summary:'统一首页 AI 对话输入框与时间线工作区，支持多草稿记忆、图片粘贴、过程追踪与按需接入任意 Agent 核心。',
-    overview:[
-      '## 功能简介',
-      '对话工作台直接融入十七°OS 原生首页，为您提供「进程序即新建任务」的极简 AI 协作入口，并与右侧/底部分栏面板同屏并排协作。',
-      '## 主要特性',
-      '- **完全物理与进程解耦**：未安装 Agent 核心时零空壳残留；接入任意 Agent 核心或对话管理插件后毫秒级动态挂载能力。',
-      '- **多草稿与阅读进度记忆**：切换不同任务时自动恢复未发送草稿与上次滚动位置，中断运行在重启后自动失败关闭保护。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'对话与会话',
-    requestedPermissions:[],
-  },
-  'shiqi.sessions':{
-    title:'对话管理',
-    summary:'独立的多项目目录、会话树、置顶归档与任务检索插件，激活顶栏 [◧] 首页左栏与全局对话管理面板。',
-    overview:[
-      '## 功能简介',
-      '对话管理为十七°OS 提供跨项目的多会话组织、工作区目录绑定、置顶/归档回收站与万级会话毫秒级检索能力。',
-      '## 主要特性',
-      '- **顶栏 [◧] 空间联动**：启用后自动点亮宿主顶栏右上角 `[◧]` 空间槽位开关，随时收展 `252px` 首页项目与任务目录树。',
-      '- **独立进程与存储**：会话目录独立持久化于专属插件数据区，支持单装浏览管理或与对话工作台无缝热插拔协同。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'对话与会话',
-    requestedPermissions:[],
-  },
-  'shiqi.env.node':{
-    title:'Node.js 基础环境',
-    summary:'跨平台（Windows / macOS / Linux）自动检测与多源镜像免管理员静默补齐 Node.js & npm 运行时环境。',
-    overview:[
-      '## 功能简介',
-      '为 Claude Code、Codex、Gemini CLI、Qwen Code、OpenCode 及各类 `npx` MCP 工具提供开箱即用的底层 Node.js 与 npm 运行时支撑。',
-      '## 主要特性',
-      '- **全平台深度探测**：自动扫描系统 PATH、nvm、fnm、Volta、Homebrew 等安装路径，图形界面冷启动不漏检。',
-      '- **缺失即多源自动静默安装**：本机未安装或版本低于 v18 时，无需弹窗打断，后台自动优选国内高速镜像（淘宝 npmmirror / 华为云 / 腾讯云 / 清华 TUNA / 官方源自动回退）下载官方便携版并强校验 `SHASUMS256` 解压至十七°OS 数据目录，不写 C 盘、不污染系统环境变量。',
-    ].join('\n'),
-    licenseType:'open-source',
-    license:'MIT',
-    repositoryUrl:'https://github.com/canyexuanfan/17OS',
-    category:'运行环境',
-    requestedPermissions:['network.https','process.spawn'],
-  },
-  'shiqi.env.git':{
-    title:'Git 基础环境',
-    summary:'跨平台自动识别与多源镜像免管理员静默部署便携版 Git 及 Git Bash（自动规避 macOS Xcode 弹窗与 WSL 空壳）。',
-    overview:[
-      '## 功能简介',
-      '为 Git 版本管理面板及 Claude Code（`CLAUDE_CODE_GIT_BASH_PATH`）、Codex 等全部 Agent CLI 提供可靠的跨系统 Git 与 POSIX Bash 环境。',
-      '## 主要特性',
-      '- **零弹窗安全探测**：自动过滤 Windows `System32\\bash.exe` WSL 空壳与未装 Xcode CLT 时的 macOS `/usr/bin/git` 系统弹窗桩。',
-      '- **六端便携包多源自动补齐**：检测到缺失时后台自动从国内高速镜像与官方源回退下载校验便携版 Git（Windows 部署含完整 Git Bash 的 PortableGit，macOS / Linux 部署自包含可重定位 Git 与 CA 证书），开箱即用。',
-    ].join('\n'),
-    licenseType:'open-source',
-    license:'MIT',
-    repositoryUrl:'https://github.com/canyexuanfan/17OS',
-    category:'运行环境',
-    requestedPermissions:['network.https','process.spawn'],
-  },
-  'shiqi.git':{
-    title:'Git 版本管理',
-    summary:'首页内嵌式可视化 Git 工作台面板：暂存区/工作区双域变更、双列行号 Diff、贝塞尔分支合并图谱与多 Agent Worktree 管理。',
-    overview:[
-      '## 功能简介',
-      '专为 AI 辅助研发打造的首页分栏 Git 版本管理面板，通过顶栏右上角 `[◨]` 右栏或 `[⬓]` 底栏即可与首页对话同屏并排打开，也可一键 `[⤢]` 扩大化铺满整个首页。',
-      '## 主要特性',
-      '- **双域变更与精细 Diff**：清晰拆分暂存区与工作区修改，支持单文件双列行号 Unified Diff 检视、二次确认放弃修改与快捷 Commit / Amend。',
-      '- **DAG 提交分支图谱与隔离 Worktree**：内置三次贝塞尔 SVG 分支拓扑图、Stash 贮藏及 `GIT_LFS_SKIP_SMUDGE=1` 轻量 Worktree 创建；安装 `Git 基础环境` 后在裸机亦可零配置运行。',
-    ].join('\n'),
-    licenseType:'open-source',
-    license:'MIT',
-    repositoryUrl:'https://github.com/canyexuanfan/17OS',
-    category:'开发与创作',
-    requestedPermissions:['process.spawn','workspace.read','workspace.write'],
-  },
-  'shiqi.env.python':{
-    title:'Python 基础环境',
-    summary:'跨平台（Windows / macOS / Linux）自动检测与多源镜像免管理员静默补齐 Python 3.12 & uv 运行时环境。',
-    overview:[
-      '## 功能简介',
-      '为 Kimi Code CLI、Aider、各类 uvx / Python MCP 服务及自动化脚本提供零配置、跨平台隔离的 Python 与 `uv` 高速包管理工具链。',
-      '## 主要特性',
-      '- **深度识别并过滤系统假桩**：自动扫描本机 PythonCore 注册表、Anaconda / Miniforge、pyenv、Homebrew 与非 C 盘目录，自动过滤 Windows `WindowsApps\\python.exe` 商店空壳桩与未装 CLT 时的 macOS `/usr/bin/python3` 弹窗桩。',
-      '- **免管理员多源静默部署**：本机未安装合格 Python (>= 3.10) 或 `uv` 时，自动多源回退下载 SHA-256 锁定的官方 `uv` 并在插件数据目录内部署便携版 CPython 3.12，内置清华 TUNA / 阿里云 / 腾讯云 / 华为云 PyPI 镜像加速，全程不写 C 盘、不改全局环境变量。',
-    ].join('\n'),
-    licenseType:'open-source',
-    license:'MIT',
-    repositoryUrl:'https://github.com/canyexuanfan/17OS',
-    category:'运行环境',
-    requestedPermissions:['network.https','process.spawn'],
-  },
-  'shiqi.agent-hub':{
-    title:'Agent 接入与管理',
-    summary:'自动探测本机 20+ 款国内外 CLI Agent 与桌面 IDE，支持联动插件市场自动补齐 Node.js / Python / Git 环境并一键内置安装。',
-    overview:[
-      '## 功能简介',
-      '统一扫描并管理 Claude Code、Codex、Gemini CLI、Qwen Code、DeepSeek Harness、Kimi CLI、Aider、Antigravity、Trae、Cursor、Qoder、ZCode、CodeBuddy 等全谱系研发 Agent。',
-      '## 主要特性',
-      '- **全盘与注册表深度探测**：自动识别非系统盘安装、Windows 注册表、macOS 应用包及用户目录中的 CLI 与 IDE 本体。',
-      '- **跨插件自动补齐运行环境**：点击一键内置安装时，若缺失所需的 `Node.js / Python / Git 基础环境` 插件，自动通过跨插件市场总线下载验签安装并启用，单次点击开箱即用。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'Agent 与模型',
-    requestedPermissions:['network.https','process.spawn','workspace.read','workspace.write'],
-  },
-  'shiqi.resources':{
-    title:'资源与任务',
-    summary:'融入「设置 → 运行状态」的通俗化进程职责解读、独占物理内存/CPU 实时观测与跨插件后台任务安全取消面板。',
-    overview:[
-      '## 功能简介',
-      '用大白话清晰翻译每个子进程的真实职责与自动释放时机，实时观测专用工作集与单核 CPU 占比，并按需发现、安全取消各插件后台任务。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'运行状态',
-    requestedPermissions:['process.spawn'],
-  },
-  'shiqi.terminal':{
-    title:'命令行终端',
-    summary:'内置在工作台分栏中的多标签电脑命令行窗口：自动识别 PowerShell、CMD、Git Bash、WSL、Node.js 与 Python，一键复制粘贴与停止命令。',
-    overview:[
-      '## 功能简介',
-      '为您提供开箱即用的内嵌命令行终端面板，可随时通过窗口右上角「底部分栏」或「右侧分栏」图标打开，与 AI 对话助手或专业插件同屏并排协作。',
-      '## 主要特性',
-      '- **自动识别本机环境**：无需手动填写路径，自动检测电脑上的 PowerShell、CMD、Git Bash、WSL、Zsh、Bash、Node.js 与 Python 交互环境，点下拉箭头即可一键切换新建。',
-      '- **小白友好的快捷操作**：自带「复制」「粘贴」「停止命令 (Ctrl+C)」「清屏」「重开」快捷按钮，并自动跟随当前主题皮肤实时切换深浅配色。',
-      '- **零残留进程自动回收**：关闭终端标签或停用插件时，后台自动清理对应命令行及子进程，绝不残留后台占用。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'开发与创作 · 基础必备',
-    requestedPermissions:['process.spawn'],
-  },
-  'chatinsight.core':{
-    title:'ChatInsight 微信分析',
-    summary:'微信聊天记录检索、群聊重点总结与待办提炼工作台底座，支持随时呼出右侧 AI 对话助手与底部分栏并排协作。',
-    overview:[
-      '## 功能简介',
-      '在左侧导航栏挂载专属的微信分析工作区入口，采用纯净无打扰的单页沉浸布局，并可按需选装聊天检索、群聊总结等微信分析扩展包。',
-    ].join('\n'),
-    licenseType:'proprietary',
-    license:null,
-    repositoryUrl:null,
-    category:'微信分析',
-    requestedPermissions:[],
-  },
-}
-
 const isDeliveredPluginRecord=record=>record?.delivery===AUTHOR_DECLARATION||
   record?.delivery===AUTHOR_RUNTIME_DELIVERY||record?.delivery===OFFICIAL_PLUGIN
 
@@ -324,12 +36,14 @@ function publicCommunityEntry({archiveSignature,catalog,catalogDigest,previous,u
 
 function publicProjection(row,entry){
   const lease=entry.uiActivation?{digest:entry.sha256,activation:entry.uiActivation}:undefined
-  const rawMetaCat=entry.category||OFFICIAL_METADATA[entry.packageId]?.category||''
-  const rawPkgTitle=entry.title||OFFICIAL_METADATA[entry.packageId]?.title||''
+  const rawMetaCat=entry.category||''
+  const rawPkgTitle=entry.title||row.title||''
+  const rawPkgSummary=typeof entry.summary==='string'?entry.summary.trim().slice(0,220):''
   const withCat=obj=>({
     ...obj,
     ...(rawMetaCat?{category:rawMetaCat}:{}),
     ...(rawPkgTitle?{packageTitle:rawPkgTitle}:{}),
+    ...(rawPkgSummary?{packageSummary:rawPkgSummary}:{}),
   })
   if(row.kind==='action'){
     if(!lease)return
@@ -337,7 +51,7 @@ function publicProjection(row,entry){
     return {...action,lease}
   }
   if(row.kind==='service'||row.kind==='skin'||row.kind==='runtime-capability'||
-    row.kind==='conversation-tab'||row.kind==='artifact'||row.kind==='open-file'||
+    row.kind==='artifact'||row.kind==='open-file'||
     row.kind==='layout-grant')return
   if(row.delivery===AUTHOR_RUNTIME_DELIVERY){
     return lease?withCat({...row,lease}):undefined
@@ -366,9 +80,8 @@ const marketRecordDigests=state=>[state.active,state.previous]
 const marketSummary=verified=>verified?{version:verified.version,sha256:verified.sha256,search:verified.search}:null
 
 function projectOfficialRelease(id,row){
-  const meta={...(OFFICIAL_METADATA[row.packageId]??{}),...(row.meta??{})}
+  const meta=row.meta??{}
   const isSkin=isAuthorSkin(row.packageId)
-  const skinName={'shiqi.skin.warm':'宣纸暖白','shiqi.skin.night':'玄墨夜青'}[row.packageId]
   return {
     id,
     packageId:row.packageId,
@@ -378,7 +91,7 @@ function projectOfficialRelease(id,row){
     packageSha256:row.packageSha256,
     sourceUrl:row.source,
     supported:row.packageId===MARKETPLACE?marketInterfaceVersion(row.version):true,
-    title:meta.title??(isSkin?(skinName??('主题外观 · '+row.packageId.slice('shiqi.skin.'.length))):row.packageId),
+    title:meta.title||row.packageId,
     summary:meta.summary??(isSkin?'十七°OS 官方设计的界面配色主题包，零系统权限即可安全切换。':'十七°OS 官方发布与维护的功能扩展插件。'),
     overview:meta.overview??'',
     licenseType:meta.licenseType??'proprietary',
@@ -583,7 +296,7 @@ export class Marketplace {
             scope:'official',
             ref:skinReference(release.authorPublisher,release.signingKey,release.packageId,skin.id),
             id:skin.id,
-            title:OFFICIAL_METADATA[record.packageId]?.title??skin.name,
+            title:skin.name,
             defaultScheme,
             light:skin.light,
             dark:skin.dark,
@@ -642,24 +355,35 @@ export class Marketplace {
     if(!live()||current.revision!==state.revision)return {revision:current.revision,settled:false,skins:[]}
     return {revision:state.revision,settled:true,skins:out}
   }
-  async dockContributions(live=()=>true){
+  async dockContributions(live=()=>true,initial=null){
     for(let attempt=0;attempt<4;attempt++){
-      const state=await this.store.read()
+      const state=attempt===0&&initial?initial:await this.store.read()
       const verified=await this.#installedWitness(state.active).catch(()=>null)
       const entries=installedDockContributions({installed:verified?.uiFiles?marketSummary(verified):null,enabled:state.enabled})
+        .map(panel=>({...panel,dockable:false,surface:'market'}))
       const authors=[...(state.community??[])].reverse()
         .filter(row=>row.enabled&&isDeliveredPluginRecord(row))
         .slice(0,AUTHOR_VIEW_PACKAGES+AUTHOR_RUNTIME_PACKAGES+64)
       for(const entry of authors){
         if(!live())return []
         try{
-          entries.push(...(await this.#authorProjection(entry)).map(row=>publicProjection(row,entry)).filter(Boolean))
+          const declared=await this.#authorProjection(entry)
+          const priority=declared.some(row=>row.kind==='composer')?0:
+            declared.some(row=>row.kind==='runtime-capability'&&row.capability==='service:runner')?1:2
+          for(const row of declared){
+            const panel=publicProjection(row,entry)
+            if(!panel)continue
+            if(!panel.kind||panel.kind==='panel')entries.push({...panel,dockable:true,dockPriority:priority})
+            else entries.push(panel)
+          }
         }catch{/* An unavailable author projection does not withdraw other packages. */}
       }
-      if(!authors.length&&!verified)return entries
-      const after=await this.store.read()
-      if(after.revision===state.revision)return entries
+      // Even an empty prefetched state can predate an install or revocation.
+      if(!initial&&!authors.length&&!verified)return entries
       if(!live())return []
+      const after=await this.store.read()
+      if(!live())return []
+      if(after.revision===state.revision)return entries
     }
     return []
   }
@@ -733,6 +457,8 @@ export class Marketplace {
           version:row.version,
           sha256:row.sha256,
           activation:row.uiActivation,
+          publisher:row.publisher,
+          signingKey:row.signingKey,
           revision:state.revision,
         })
       }
@@ -960,17 +686,18 @@ export class Marketplace {
     const view=this.#view
     const state=await this.store.read()
     if(view!==this.#view)throw Error('market view closed')
-    const skinEntry=action==='install'&&matchesWatermark(this.#skinCatalog,state.watermark?.skin)
+    const isAcquire=action==='install'||action==='downgrade'
+    const skinEntry=isAcquire&&matchesWatermark(this.#skinCatalog,state.watermark?.skin)
       ?this.#skinCatalog.entries.get(releaseId):undefined
-    const candidate=action==='install'?this.#paged.witness(releaseId):undefined
+    const candidate=isAcquire?this.#paged.witness(releaseId):undefined
     const paged=this.#currentPage(candidate,state)?candidate:undefined
-    const mainEntry=action==='install'
+    const mainEntry=isAcquire
       ?(paged?.proof??this.#catalog)?.entries.get(releaseId):undefined
     const release=skinEntry??(state.watermark?.skin&&isAuthorSkin(mainEntry?.packageId)?undefined:mainEntry)
     if(isAuthorSkin(release?.packageId)||isAuthorSkin(typeof releaseId==='string'&&releaseId.split('@',1)[0])){
       return this.#prepareSkin(action,releaseId,release,skinEntry?this.#skinCatalog:this.#catalog,Boolean(skinEntry),state,view)
     }
-    const officialPkgTarget=action==='install'
+    const officialPkgTarget=isAcquire
       ?(release?.packageId&&release.packageId!==MARKETPLACE?release.packageId:null)
       :(typeof releaseId==='string'&&releaseId!==MARKETPLACE&&
         (state.community??[]).some(r=>r.packageId===releaseId&&r.delivery===OFFICIAL_PLUGIN)?releaseId:null)
@@ -992,6 +719,15 @@ export class Marketplace {
         next.authorPublisher===current.release.authorPublisher&&
         (!previous?.uiFiles||compareVersions(next.version,previous.version)>0||next.packageSha256===previous.sha256))
       if(current&&compareVersions(next.version,current.version)<=0&&!migration)throw Error('release unavailable or not an upgrade')
+      releaseMeta=projectOfficialRelease(releaseId,next)
+    }else if(action==='downgrade'){
+      const catalog=paged?.proof??this.#catalog
+      next=catalog?.entries.get(releaseId)
+      if(!current||next?.packageId!==MARKETPLACE||this.now()>=catalog.expires||
+        !marketInterfaceVersion(next.version)||
+        next.signingKey!==current.release.signingKey||next.authorPublisher!==current.release.authorPublisher||
+        compareVersions(next.version,current.version)>=0)
+        throw Error('release unavailable or not a valid downgrade')
       releaseMeta=projectOfficialRelease(releaseId,next)
     }else if(action==='rollback'){
       if(!current||!previous)throw Error('no verified rollback')
@@ -1027,11 +763,17 @@ export class Marketplace {
       next=release
     }else if(!current){
       throw Error('skin is not installed')
+    }else if(action==='downgrade'){
+      if(!release||!activeCatalog||this.now()>=activeCatalog.expires||!installed||
+        release.signingKey!==installed.signingKey||release.authorPublisher!==installed.authorPublisher||
+        compareVersions(release.version,installed.version)>=0)
+        throw Error('skin release is not a valid downgrade by the installed publisher')
+      next=release
     }else if(action==='rollback'){
       if(!current.previous)throw Error('no verified skin rollback')
       next=(await this.#readOfficialSkinWitness(current.previous)).release
       if(next.signingKey!==installed.signingKey||next.authorPublisher!==installed.authorPublisher||
-        compareVersions(next.version,installed.version)>=0)throw Error('skin rollback identity changed')
+        compareVersions(next.version,installed.version)===0)throw Error('skin rollback identity changed')
     }else if(action==='uninstall'){
       next=undefined
     }else if(action!==(current.enabled?'disable':'enable')){
@@ -1050,7 +792,7 @@ export class Marketplace {
     const records=[...(state.community??[])]
     const index=records.findIndex(record=>record.packageId===plan.packageId&&record.delivery===OFFICIAL_SKIN)
     const current=records[index]
-    if(plan.action==='install'){
+    if(plan.action==='install'||plan.action==='downgrade'){
       const catalog=plan.catalog
       const validCatalog=plan.fromDedicatedSkinCatalog
         ?catalog===this.#skinCatalog&&matchesWatermark(catalog,state.watermark?.skin)
@@ -1117,10 +859,17 @@ export class Marketplace {
       pluginMeta=projectOfficialRelease(releaseId,release)
     }else if(!current){
       throw Error('official plugin is not installed')
+    }else if(action==='downgrade'){
+      if(!release||!catalog||this.now()>=catalog.expires||release.authorPublisher!=='shiqi'||
+        release.signingKey!==current.signingKey||release.authorPublisher!==current.publisher||
+        compareVersions(release.version,current.version)>=0)
+        throw Error('official plugin release is not a valid downgrade by the installed publisher')
+      nextVersion=release.version
+      pluginMeta=projectOfficialRelease(releaseId,release)
     }else if(action==='rollback'){
       if(!current.previous)throw Error('no verified official plugin rollback')
       if(current.previous.signingKey!==current.signingKey||current.previous.publisher!==current.publisher||
-        compareVersions(current.previous.version,current.version)>=0)
+        compareVersions(current.previous.version,current.version)===0)
         throw Error('official plugin rollback identity changed')
       nextVersion=current.previous.version
     }else if(action==='uninstall'){
@@ -1146,7 +895,7 @@ export class Marketplace {
     const records=[...(state.community??[])]
     const index=records.findIndex(record=>record.packageId===plan.packageId&&record.delivery===OFFICIAL_PLUGIN)
     const current=records[index]
-    if(plan.action==='install'){
+    if(plan.action==='install'||plan.action==='downgrade'){
       const catalog=plan.catalog
       if(!catalog||this.now()>=catalog.expires||(plan.paged?!this.#currentPage(plan.paged,state):
         catalog!==this.#catalog||!matchesWatermark(catalog,state.watermark)))
@@ -1154,6 +903,11 @@ export class Marketplace {
       const release=catalog.entries.get(plan.releaseId)
       const report=this.#progressReporter('market-install',plan.packageId,release.version)
       report?.({phase:'starting',downloadedBytes:0,totalBytes:release.archiveBytes})
+      if(plan.action==='downgrade'){
+        const {verified:prior}=await this.#inspectStoredPlugin(current)
+        if(prior.packageId!==plan.packageId||prior.version!==current.version||prior.signingKey!==release.signingKey||
+          prior.publisher!==release.authorPublisher)throw Error('invalid rollback witness')
+      }
       const {archive,signature,verified}=await acquireOfficialPlugin(release,AbortSignal.timeout(30000),this.fetcher,this.source,report)
       inspectAuthorPackage(verified)
       report?.({phase:'completed',downloadedBytes:release.archiveBytes,totalBytes:release.archiveBytes})
@@ -1406,7 +1160,7 @@ export class Marketplace {
           list[idx]={...list[idx],enabled:plan.action==='enable',uiActivation:randomUUID()}
         }
         next={...next,community:list}
-      }else if(plan.action==='install'){
+      }else if(plan.action==='install'||plan.action==='downgrade'){
         const signed=plan.catalog,release=signed.entries.get(plan.releaseId)
         if(this.now()>=signed.expires||(plan.paged?!this.#currentPage(plan.paged,state):
           signed!==this.#catalog||!matchesWatermark(signed,state.watermark)))

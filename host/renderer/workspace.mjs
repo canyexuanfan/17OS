@@ -1,9 +1,11 @@
+import {createPanelControl} from './panel-control.mjs'
 import {platformNavigation} from './platform-navigation.mjs'
 import {createWorkspaceDock} from './workspace-dock-view.mjs'
 import {
   activeSkinPackageId,
   activeSkinRef,
   coreSettingsPages,
+  getShellIdleReleaseMs,
   mountCoreSettings,
   onShellAppearanceApplied,
   refreshSavedAppearance,
@@ -31,6 +33,7 @@ let surface
 let closeSettingsMarket
 let closeSettingsPlugins=[]
 let activeSettings='general'
+let settingsSearchQuery=''
 let syncPluginFramesAppearance=null
 
 // Route B: Lightweight dehydrated snapshots (< 2 KB) + single-slot 20s warm cache
@@ -39,6 +42,7 @@ const liveSlots=new Map()
 
 const NAV_ICONS={
   general:['M4 6h16M4 12h16M4 18h10'],
+  placements:['M3 5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z','M3 9.5h11','M14 4v16'],
   shortcuts:['M4 7h16v10H4zM8 11h.01M12 11h.01M16 11h.01M8 14h8'],
   storage:['M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3z','M4 6v6c0 1.66 3.58 3 8 3s8-1.34 8-3V6','M4 12v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6'],
   diagnostics:['M3 12h4l3-7 4 14 3-7h4'],
@@ -75,15 +79,6 @@ function message(text,alert=false){
   node.setAttribute('role',alert?'alert':'status')
   return node
 }
-function buildViewHeader(title){
-  const bar=el('div',undefined,'view-header')
-  const left=el('div',undefined,'view-header-title-wrap')
-  left.append(el('h1',title))
-  const backBtn=button('返回工作台',()=>move(),'返回工作台 · Esc')
-  backBtn.className='view-back-btn'
-  bar.append(left,backBtn)
-  return bar
-}
 
 function syncRailRunningIndicators(){
   const marketRail=document.querySelector('[data-market-rail="1"]')
@@ -103,6 +98,11 @@ function scheduleWarmRelease(slot){
     clearTimeout(slot.warmTimer)
     slot.warmTimer=0
   }
+  const idleMs=Math.max(0,Number(getShellIdleReleaseMs())||0)
+  if(idleMs<=0){
+    if(surface!==slot.id&&!slot.isBusy())slot.release()
+    return
+  }
   slot.warmTimer=setTimeout(()=>{
     slot.warmTimer=0
     if(surface===slot.id)return
@@ -112,7 +112,7 @@ function scheduleWarmRelease(slot){
       return
     }
     slot.release()
-  },WARM_KEEPALIVE_MS)
+  },idleMs)
 }
 
 function parkSlotsForTransition(prevView,nextView){
@@ -146,24 +146,9 @@ function parkSlotsForTransition(prevView,nextView){
   syncRailRunningIndicators()
 }
 
-function show(title,content){
-  const wrap=el('section',undefined,'warm-surface-slot')
-  wrap.append(buildViewHeader(title),content)
-  for(const child of [...area.children]){
-    if(!child.classList.contains('warm-surface-slot')||!child.hidden){
-      if(!liveSlots.values().some?.(s=>s.container===child)&&![...liveSlots.values()].some(s=>s.container===child)){
-        child.remove()
-      }
-    }
-  }
-  area.append(wrap)
-}
-
 let marketController
 const platform=platformNavigation({
   move,
-  show,
-  showSettings,
   openMarketRoute:routeOpts=>move('market',routeOpts),
   runPluginAction,
   message,
@@ -180,6 +165,23 @@ const btnToggleRight=document.querySelector('#toggle-home-right')
 let composerIdentity
 let composerRuntimeController=null
 let composerOpening=0
+const panelControl=createPanelControl(localStorage)
+let composerPanel=null
+let settingsMode='expanded'
+const settingsPanel={
+  key:'settings',compact:true,defaultMode:'expanded',
+  send(mode){
+    if(!mode)return
+    settingsMode=mode
+    const layout=liveSlots.get('settings')?.container.querySelector('.settings-layout')
+    if(layout)layout.dataset.left=mode
+  },
+}
+function currentPanel(){
+  if(surface)return surface==='settings'?settingsPanel:null
+  if(homeDockState.onHomeTab)return homeDockState.hasMaximizedPane?null:composerPanel
+  return homeDockState.leftPanel??null
+}
 let homeLeftSidebarState={available:false,open:false}
 let homeDockState={
   visible:true,
@@ -195,17 +197,26 @@ function syncHomeSpatialChrome(){
   const inWorkspace=!surface
   const onHome=inWorkspace&&Boolean(homeDockState.onHomeTab)
   platform.select(surface,onHome)
-  if(homeSlotToggles)homeSlotToggles.hidden=!inWorkspace
+  const prefs=shellSettingsValues()
+  const cycle=prefs['ui.panelCycle']
+  const panel=panelControl.select(currentPanel(),{
+    policy:cycle===shellText('panel.two')?'two':cycle===shellText('panel.three')?'three':'auto',
+    remember:prefs['ui.rememberPanels']!==false,
+  })
+  if(homeSlotToggles)homeSlotToggles.hidden=!inWorkspace&&!panel
   if(btnToggleLeft){
-    const showLeft=onHome&&!homeDockState.hasMaximizedPane&&Boolean(homeLeftSidebarState.available)
-    btnToggleLeft.hidden=!showLeft
-    const leftOpen=Boolean(showLeft&&homeLeftSidebarState.open)
-    btnToggleLeft.setAttribute('aria-pressed',String(leftOpen))
-    const leftTip=shellText(leftOpen?'slot.leftCollapseTip':'slot.leftExpandTip')
+    const legacy=onHome&&!homeDockState.hasMaximizedPane&&homeLeftSidebarState.available
+    btnToggleLeft.hidden=!panel&&!legacy
+    const leftOpen=Boolean(legacy&&homeLeftSidebarState.open)
+    btnToggleLeft.setAttribute('aria-pressed',panel?.pressed??String(leftOpen))
+    const leftTip=panel?shellText('panel.change',{
+      current:shellText('panel.'+panel.mode),next:shellText('panel.'+panel.next),
+    }):shellText(leftOpen?'slot.leftCollapseTip':'slot.leftExpandTip')
     btnToggleLeft.title=leftTip
     btnToggleLeft.setAttribute('aria-label',leftTip)
   }
   if(btnToggleBottom){
+    btnToggleBottom.hidden=!inWorkspace
     const bottomOpen=Boolean(inWorkspace&&homeDockState.bottomOpen)
     btnToggleBottom.setAttribute('aria-pressed',String(bottomOpen))
     const bottomTip=shellText(bottomOpen?'slot.bottomCollapseTip':'slot.bottomExpandTip')
@@ -213,6 +224,7 @@ function syncHomeSpatialChrome(){
     btnToggleBottom.setAttribute('aria-label',bottomTip)
   }
   if(btnToggleRight){
+    btnToggleRight.hidden=!inWorkspace
     const rightOpen=Boolean(inWorkspace&&homeDockState.rightOpen)
     btnToggleRight.setAttribute('aria-pressed',String(rightOpen))
     const rightTip=shellText(rightOpen?'slot.rightCollapseTip':'slot.rightExpandTip')
@@ -221,7 +233,7 @@ function syncHomeSpatialChrome(){
   }
   if(!ambientZero)return
   if(surface){
-    centerBox?.classList.remove('has-home-dock-panes')
+    centerBox?.classList.remove('has-home-dock-panes','has-home-tabbar')
     ambientZero.hidden=false
     ambientZero.style.removeProperty('left')
     ambientZero.style.removeProperty('top')
@@ -230,12 +242,13 @@ function syncHomeSpatialChrome(){
     return
   }
   if(!homeDockState.onHomeTab||!homeDockState.conversationRect){
-    centerBox?.classList.remove('has-home-dock-panes')
+    centerBox?.classList.remove('has-home-dock-panes','has-home-tabbar')
     ambientZero.hidden=true
     return
   }
   ambientZero.hidden=false
-  if(homeDockState.hasDockPanes){
+  centerBox?.classList.toggle('has-home-tabbar',Boolean(homeDockState.hasHomeTabBar))
+  if(homeDockState.hasDockPanes||homeDockState.hasHomeTabBar){
     centerBox?.classList.add('has-home-dock-panes')
     const r=homeDockState.conversationRect
     ambientZero.style.left=r.x+'%'
@@ -256,25 +269,32 @@ const dock=createWorkspaceDock({
   area,
   moveHome:()=>{if(surface)move()},
   openMarket:()=>move('market'),
-  openAboutSettings:()=>{move('settings');showSettings('about')},
+  openAboutSettings:()=>move('settings',{page:'about'}),
   toggleMarket:()=>move(surface==='market'?undefined:'market'),
   isMarketActive:()=>surface==='market',
+  isSurfaceActive:()=>Boolean(surface),
   onMarketChanged:active=>{
     platform.setMarketActive(Boolean(active))
     syncRailRunningIndicators()
   },
   onSettingsChanged:()=>{
-    if(surface==='settings')showSettings(activeSettings)
+    if(surface==='settings')showSettings(activeSettings,{restoreScrollTop:area.scrollTop})
     else if(liveSlots.has('settings')&&!liveSlots.get('settings').isBusy())liveSlots.get('settings').release()
   },
   onActionsChanged:actions=>platform.setPluginActions(actions),
-  onComposerChanged:mountLandingComposer,
+  onComposerChanged:syncComposerLifetime,
+  onPlacementsChanged:catalog=>{
+    composerRuntimeController?.syncPlacements?.(catalog)
+    for(const ctrl of closeSettingsPlugins)ctrl?.syncPlacements?.(catalog)
+    reconcileSessionSubTabCatalog(catalog)
+  },
   onHomeGeometryChange:state=>{
     homeDockState=state
     syncHomeSpatialChrome()
   },
   runAction:runPluginAction,
   getAppearance:()=>appearanceApi,
+  getIdleReleaseMs:getShellIdleReleaseMs,
   recordNotice:platform.record,
   onToggleRail:()=>document.querySelector('#rail-toggle')?.click(),
   el,
@@ -282,7 +302,10 @@ const dock=createWorkspaceDock({
 })
 
 btnToggleLeft?.addEventListener('click',()=>{
-  composerRuntimeController?.toggleHomeSidebar?.()
+  if(currentPanel()){
+    panelControl.toggle()
+    syncHomeSpatialChrome()
+  }else if(!surface&&homeDockState.onHomeTab)composerRuntimeController?.toggleHomeSidebar?.()
 })
 btnToggleBottom?.addEventListener('click',()=>{
   dock.toggleHomeArea('bottom')
@@ -329,8 +352,7 @@ async function openInstalledPlugin({scope,packageId,publisher,signingKey},live=(
   if(!target)return false
   if(target.kind==='panel')return true
   if(target.kind==='settings'){
-    move('settings')
-    showSettings(target.panelId)
+    move('settings',{page:target.panelId})
     return true
   }
   if(target.kind==='composer'){
@@ -341,6 +363,7 @@ async function openInstalledPlugin({scope,packageId,publisher,signingKey},live=(
   return false
 }
 
+if(/^win/i.test(navigator.platform??''))document.documentElement.dataset.platform='win32'
 if(/mac/i.test(navigator.platform??'')){
   document.documentElement.dataset.platform='darwin'
   const searchKbd=document.querySelector('#top-search kbd')
@@ -355,6 +378,7 @@ if(/mac/i.test(navigator.platform??'')){
   if(railSettings)railSettings.dataset.tip='设置 · ⌘ ,'
 }
 onShellAppearanceApplied(()=>{
+  syncHomeSpatialChrome()
   marketController?.syncAppearance?.()
   syncPluginFramesAppearance?.()
 })
@@ -379,25 +403,192 @@ bridge?.onMarketViewChanged?.(available=>{
     if(surface==='market')move()
     return
   }
-  if(surface!=='market')return
+  if(surface!=='market'||!warmMarket)return
   navigation++
   const content=el('div',undefined,'content')
   content.append(message('市场版本已更新。重新进入后即可使用。'),
     button('重新进入市场',()=>move('market'),'打开已安装的新版本'))
-  show('插件市场',content)
+  area.append(content)
 })
 
+let sessionSubTabState={
+  packageKey:'',
+  identityKey:'',
+  controller:null,
+  box:null,
+  opening:0,
+  warmTimer:0,
+  presented:false,
+}
+
+function clearSessionSubTabTimer(){
+  if(sessionSubTabState.warmTimer){
+    clearTimeout(sessionSubTabState.warmTimer)
+    sessionSubTabState.warmTimer=0
+  }
+}
+
+function disposeSessionSubTab(){
+  clearSessionSubTabTimer()
+  sessionSubTabState.opening++
+  sessionSubTabState.controller?.dispose()
+  sessionSubTabState.controller=null
+  sessionSubTabState.box?.remove()
+  sessionSubTabState.box=null
+  sessionSubTabState.packageKey=''
+  sessionSubTabState.identityKey=''
+  sessionSubTabState.presented=false
+}
+
+function parkOrReleaseSessionSubTab(){
+  if(!sessionSubTabState.controller&&!sessionSubTabState.box)return
+  if(sessionSubTabState.box)sessionSubTabState.box.hidden=true
+  if(sessionSubTabState.presented){
+    sessionSubTabState.presented=false
+    sessionSubTabState.controller?.setPresented?.(false)
+  }
+  const idleMs=Math.max(0,Number(getShellIdleReleaseMs())||0)
+  if(idleMs<=0&&!sessionSubTabState.controller?.isBusy?.()){
+    disposeSessionSubTab()
+    return
+  }
+  if(sessionSubTabState.warmTimer)return
+  sessionSubTabState.warmTimer=setTimeout(function checkSubTabRelease(){
+    sessionSubTabState.warmTimer=0
+    if(sessionSubTabState.presented)return
+    if(sessionSubTabState.controller?.isBusy?.()){
+      sessionSubTabState.warmTimer=setTimeout(checkSubTabRelease,Math.max(400,getShellIdleReleaseMs()||400))
+      return
+    }
+    disposeSessionSubTab()
+  },Math.max(idleMs,250))
+}
+
+function reconcileSessionSubTabCatalog(catalog){
+  if(!sessionSubTabState.packageKey)return
+  const items=Array.isArray(catalog)?catalog:dock.getPlacementCatalog()
+  const hit=items.find(item=>item.packageKey===sessionSubTabState.packageKey)
+  if(!hit||`${hit.rawPackageId}:${hit.subTabContributionId}:${hit.leaseActivation}`!==sessionSubTabState.identityKey){
+    disposeSessionSubTab()
+  }
+}
+
+function syncSessionSubTabViewport({activePackageKey,visible,occluded,rect}){
+  if(!activePackageKey||!visible||!rect||surface||!homeDockState.onHomeTab){
+    parkOrReleaseSessionSubTab()
+    return
+  }
+  const target=dock.resolvePlacementTarget(activePackageKey)
+  if(!target){
+    disposeSessionSubTab()
+    return
+  }
+  const targetIdentity=`${target.rawPackageId}:${target.subTabContributionId}:${target.leaseActivation}`
+  // Single-slot warm cache: switching from Sub-Tab A -> Sub-Tab B immediately disposes A!
+  if(sessionSubTabState.identityKey&&sessionSubTabState.identityKey!==targetIdentity){
+    disposeSessionSubTab()
+  }
+  clearSessionSubTabTimer()
+  let box=sessionSubTabState.box
+  if(!box){
+    box=el('div',undefined,'session-subtab-overlay')
+    sessionSubTabState.box=box
+  }
+  if(!box.isConnected&&landingComposer)landingComposer.append(box)
+  box.hidden=false
+  box.classList.toggle('is-occluded',Boolean(occluded))
+  box.style.left=`${rect.left}px`
+  box.style.top=`${rect.top}px`
+  box.style.width=`${rect.width}px`
+  box.style.height=`${rect.height}px`
+
+  if(sessionSubTabState.identityKey===targetIdentity&&sessionSubTabState.controller){
+    if(!sessionSubTabState.presented){
+      sessionSubTabState.presented=true
+      sessionSubTabState.controller.setPresented?.(true)
+    }
+    return
+  }
+
+  sessionSubTabState.packageKey=target.packageKey
+  sessionSubTabState.identityKey=targetIdentity
+  sessionSubTabState.presented=true
+  const reqId=++sessionSubTabState.opening
+  box.replaceChildren(message(shellText('plugin.loading')))
+  void Promise.all([
+    import('./plugin-frame.mjs'),
+    bridge.openPluginView?.(target.rawPackageId,target.subTabContributionId),
+  ]).then(([{createPluginFrame,syncAllPluginFramesAppearance},ui])=>{
+    syncPluginFramesAppearance=syncAllPluginFramesAppearance
+    if(sessionSubTabState.opening!==reqId||!box.isConnected){
+      if(ui)void bridge.closePluginView?.(ui.token)?.catch(()=>{})
+      return
+    }
+    if(!ui){
+      box.replaceChildren(message(shellText('plugin.revoked'),true))
+      return
+    }
+    const ctrl=createPluginFrame({
+      ui,
+      bridge,
+      appearance:appearanceApi,
+      record:platform.record,
+      onToggleRail:()=>document.querySelector('#rail-toggle')?.click(),
+      layoutBridge:{
+        get:()=>dock.getPresetSnapshot(),
+        apply:preset=>dock.applyPresetSnapshot(preset),
+      },
+      hostSurface:'conversation-tab',
+      presented:sessionSubTabState.presented,
+    })
+    sessionSubTabState.controller=ctrl
+    box.replaceChildren(ctrl.frame)
+  }).catch(()=>{
+    if(sessionSubTabState.opening===reqId&&box.isConnected){
+      box.replaceChildren(message(shellText('plugin.loadFailed'),true))
+    }
+  })
+}
+
 function disposeComposerRuntime(){
+  disposeSessionSubTab()
   composerOpening++
   composerRuntimeController?.dispose()
   composerRuntimeController=null
+  composerPanel=null
   homeLeftSidebarState={available:false,open:false}
   ambientZero?.classList.remove('is-runtime-expanded')
   syncHomeSpatialChrome()
 }
 
+let composerTimer
+function syncComposerLifetime(view,visible){
+  const key=view?view.packageId+':'+view.panelId+':'+view.lease.activation+':'+(view.delivery||''):undefined
+  if(visible||composerIdentity!==key){
+    clearTimeout(composerTimer)
+    composerTimer=null
+    mountLandingComposer(visible?view:null)
+    return
+  }
+  parkOrReleaseSessionSubTab()
+  if(!composerIdentity||composerTimer)return
+  const idleMs=Math.max(0,Number(getShellIdleReleaseMs())||0)
+  if(idleMs<=0){
+    if(!composerRuntimeController?.isBusy())mountLandingComposer(null)
+    return
+  }
+  composerTimer=setTimeout(function release(){
+    if(composerRuntimeController?.isBusy()){
+      composerTimer=setTimeout(release,Math.max(1000,getShellIdleReleaseMs()||20000))
+      return
+    }
+    composerTimer=null
+    mountLandingComposer(null)
+  },idleMs)
+}
+
 function mountLandingComposer(view){
-  const identity=view?view.panelId+':'+view.lease.activation+':'+(view.delivery||''):undefined
+  const identity=view?view.packageId+':'+view.panelId+':'+view.lease.activation+':'+(view.delivery||''):undefined
   if(identity===composerIdentity)return
   composerIdentity=identity
   disposeComposerRuntime()
@@ -431,6 +622,11 @@ function mountLandingComposer(view){
         onStageExpanded:expanded=>{
           ambientZero?.classList.toggle('is-runtime-expanded',Boolean(expanded))
         },
+        onLeftPanel:binding=>{
+          if(composerOpening!==reqId)return
+          composerPanel=binding&&{...binding,key:'home:'+view.packageId+':'+view.panelId}
+          syncHomeSpatialChrome()
+        },
         onHomeSidebarState:state=>{
           homeLeftSidebarState={
             available:Boolean(state?.available),
@@ -441,6 +637,13 @@ function mountLandingComposer(view){
         layoutBridge:{
           get:()=>dock.getPresetSnapshot(),
           apply:preset=>dock.applyPresetSnapshot(preset),
+        },
+        placementBridge:{
+          list:()=>dock.getPlacementCatalog(),
+          update:(packageKey,patch)=>dock.updatePlacement(packageKey,patch),
+          reset:()=>dock.resetPlacements(),
+          popOut:(packageKey,targetArea)=>dock.popOutToDock(packageKey,targetArea),
+          onViewport:vp=>syncSessionSubTabViewport(vp),
         },
         frameClass:'is-composer-frame',
       })
@@ -473,8 +676,8 @@ async function runPluginAction(binding,mounted=()=>true){
     if(action.kind==='panel')dock.open(action.packageId,action.panelId)
     else if(action.kind==='settings'&&dock.settings().some(page=>page.panelId===action.panelId)){
       platform.closeOverlays()
-      if(surface!=='settings')move('settings')
-      showSettings(action.panelId)
+      if(surface==='settings')showSettings(action.panelId)
+      else move('settings',{page:action.panelId})
     }else if(action.kind==='notice')platform.record(action.text)
   }catch{if(expected===navigation&&mounted())platform.record('该插件已停用或卸载，暂时无法执行此操作。')}
 }
@@ -524,7 +727,7 @@ function mountMarketSlot(generation,initialRoute){
   const container=el('section',undefined,'warm-surface-slot is-market-slot')
   const loading=el('div',undefined,'content')
   loading.append(message('正在核验并加载独立插件市场…'))
-  container.append(buildViewHeader('插件市场'),loading)
+  container.append(loading)
   let opening=true
   const slot={
     id:'market',
@@ -560,7 +763,7 @@ function mountMarketSlot(generation,initialRoute){
         slot.release()
         if(surface==='market'&&navigation===generation){
           surface='settings'
-          platform.select('settings')
+          syncHomeSpatialChrome()
           showSettings('about')
         }
         return
@@ -579,14 +782,14 @@ function mountMarketSlot(generation,initialRoute){
           syncRailRunningIndicators()
         },
       })
-      container.replaceChildren(buildViewHeader('插件市场'),marketController.frame)
+      container.replaceChildren(marketController.frame)
       syncRailRunningIndicators()
     }catch{
       opening=false
       if(liveSlots.get('market')===slot){
         loading.replaceChildren(
           message('暂时无法加载独立插件市场组件。',true),
-          button('前往关于页检查市场安装',()=>{slot.release();move('settings');showSettings('about')},'打开关于和更新检查插件市场'),
+          button('前往关于页检查市场安装',()=>{slot.release();move('settings',{page:'about'})},'打开关于和更新检查插件市场'),
         )
       }
     }
@@ -596,17 +799,20 @@ function mountMarketSlot(generation,initialRoute){
 function move(view,routeArg=false){
   const prevView=surface
   const generation=++navigation
+  const wasAwayFromHome=Boolean(prevView&&composerTimer)
   surface=view
-  if(view)dock.setVisible(false)
+  if(view&&!prevView)dock.setVisible(false)
   parkSlotsForTransition(prevView,view)
-  platform.select(view,Boolean(homeDockState.onHomeTab))
 
   if(view==='market'){
     const initialRoute=routeArg===true?{kind:'plugin',tab:'community',drawer:true}:(routeArg||null)
     mountMarketSlot(generation,initialRoute)
   }else if(view==='settings'){
     const existing=liveSlots.get('settings')
-    if(existing&&existing.container.childElementCount>0){
+    // A directed open must not mount (or briefly expose) the previous page.
+    if(routeArg?.page){
+      showSettings(routeArg.page)
+    }else if(existing&&existing.container.childElementCount>0){
       existing.container.hidden=false
       const savedScroll=viewSnapshots.get('settings')?.scrollTop??0
       area.scrollTop=savedScroll
@@ -619,10 +825,14 @@ function move(view,routeArg=false){
     platform.render(view)
   }else{
     area.scrollTop=0
+    if(routeArg?.forceHome)dock.selectHome({fromOverlay:Boolean(prevView)})
     dock.setVisible(true)
-    if(routeArg&&typeof routeArg==='object'&&routeArg.forceHome){
-      dock.selectHome()
-    }
+  }
+  // After the destination is known, keep only the most recently hidden idle page.
+  if(wasAwayFromHome&&prevView!==view&&composerTimer&&composerRuntimeController&&!composerRuntimeController.isBusy()){
+    clearTimeout(composerTimer)
+    composerTimer=null
+    mountLandingComposer(null)
   }
   syncHomeSpatialChrome()
   syncRailRunningIndicators()
@@ -651,7 +861,7 @@ function mountSinglePluginSettingsSection(selected,sectionEl,mergedCount){
     const pending=message(shellText('plugin.loading'))
     sectionEl.append(pending)
     let activeMount=true
-    const placeholder={dispose(){activeMount=false},isBusy:()=>false}
+    const placeholder={sectionEl,dispose(){activeMount=false},isBusy:()=>false}
     closeSettingsPlugins.push(placeholder)
     void Promise.all([
       import('./plugin-frame.mjs'),
@@ -676,11 +886,18 @@ function mountSinglePluginSettingsSection(selected,sectionEl,mergedCount){
           get:()=>dock.getPresetSnapshot(),
           apply:preset=>dock.applyPresetSnapshot(preset),
         },
+        placementBridge:{
+          list:()=>dock.getPlacementCatalog(),
+          update:(packageKey,patch)=>dock.updatePlacement(packageKey,patch),
+          reset:()=>dock.resetPlacements(),
+          popOut:(packageKey,targetArea)=>dock.popOutToDock(packageKey,targetArea),
+        },
         frameClass:'is-settings-frame',
         hostSurface:'settings',
         mergedPeers:mergedCount,
       })
       const idx=closeSettingsPlugins.indexOf(placeholder)
+      runtimeCtrl.sectionEl=sectionEl
       if(idx>=0)closeSettingsPlugins[idx]=runtimeCtrl
       else closeSettingsPlugins.push(runtimeCtrl)
       pending.replaceWith(runtimeCtrl.frame)
@@ -706,37 +923,86 @@ function mountSinglePluginSettingsSection(selected,sectionEl,mergedCount){
   }
 }
 
+const settingsFilters=new Map()
 function mountSettingsSections(grp,content,focusPanelId){
   const isMulti=grp.items.length>1
-  let activeFilter='all'
+  const saved=settingsFilters.get(grp.id)
+  let activeFilter=focusPanelId||(saved==='all'||grp.items.some(v=>v.panelId===saved)?saved:grp.items[0].panelId)
+  const mounted=new Set()
+  const load=item=>{
+    if(mounted.has(item.panelId))return
+    mounted.add(item.panelId)
+    mountSinglePluginSettingsSection(item,sectionNodes.get(item.panelId),grp.items.length)
+  }
+  const observer=new IntersectionObserver(entries=>{
+    for(const {target,isIntersecting} of entries){
+      if(!isIntersecting||!target.isConnected||target.hidden||surface!=='settings')continue
+      const item=grp.items.find(v=>v.panelId===target.dataset.settingsPanelId)
+      if(item){observer.unobserve(target);load(item)}
+    }
+  })
+  const timers=new Map()
+  function park(panelId,sec){
+    clearTimeout(timers.get(sec))
+    if(!sec.hidden||!mounted.has(panelId))return
+    timers.set(sec,setTimeout(()=>{
+      if(!sec.hidden||!sec.isConnected)return
+      const idx=closeSettingsPlugins.findIndex(ctrl=>ctrl.sectionEl===sec)
+      if(idx<0)return
+      if(closeSettingsPlugins[idx].isBusy())return park(panelId,sec)
+      closeSettingsPlugins.splice(idx,1)[0].dispose()
+      sec.replaceChildren()
+      mounted.delete(panelId)
+      timers.delete(sec)
+    },WARM_KEEPALIVE_MS))
+  }
+  closeSettingsPlugins.push({dispose(){
+    observer.disconnect()
+    for(const timer of timers.values())clearTimeout(timer)
+  }})
   const sectionNodes=new Map()
 
   const title=grp.core?shellText('settings.navPluginsGroup'):grp.label
-  if(grp.core&&!isMulti)content.append(el('h2',title,'settings-merged-title'))
-  if(isMulti){
-    const bar=el('div',undefined,'settings-merged-bar')
-    const copy=el('div',undefined,'settings-merged-copy')
-    copy.append(
-      el('h2',title,'settings-merged-title'),
-      el('p',shellText(grp.core?'settings.mergedAttachedDesc':'settings.mergedDesc',{count:grp.items.length}),'settings-merged-desc'),
+  if(!grp.core){
+    const head=el('div',undefined,'settings-head is-bordered')
+    const headCopy=el('div',undefined,'settings-head-copy')
+    headCopy.append(
+      el('div',shellText('settings.eyebrowPlugins'),'settings-eyebrow'),
+      el('h2',title),
+      el('p',shellText(isMulti?'settings.mergedDesc':'settings.mergedAttachedDesc',{count:grp.items.length}),'settings-sub'),
     )
-    const pills=el('div',undefined,'settings-merged-pills')
+    head.append(headCopy)
+    content.append(head)
+  }else if(!isMulti){
+    content.append(el('h2',title,'settings-merged-title'))
+  }
+
+  if(isMulti){
+    if(grp.core){
+      const bar=el('div',undefined,'settings-merged-bar')
+      const copy=el('div',undefined,'settings-merged-copy')
+      copy.append(
+        el('h2',title,'settings-merged-title'),
+        el('p',shellText('settings.mergedAttachedDesc',{count:grp.items.length}),'settings-merged-desc'),
+      )
+      bar.append(copy)
+      content.append(bar)
+    }
+    const pills=el('div',undefined,'settings-merged-subtabs')
     const syncFilterPills=()=>{
       for(const btn of pills.querySelectorAll('.settings-merged-pill')){
-        btn.classList.toggle('is-active',btn.dataset.filterId===activeFilter)
+        const act=btn.dataset.filterId===activeFilter
+        btn.classList.toggle('is-active',act)
+        btn.setAttribute('aria-pressed',String(act))
       }
+      settingsFilters.set(grp.id,activeFilter)
       for(const [panelId,sec] of sectionNodes){
         sec.hidden=activeFilter!=='all'&&activeFilter!==panelId
+        sec.classList.toggle('is-multi',activeFilter==='all')
+        park(panelId,sec)
+        if(!sec.hidden)observer.observe(sec)
       }
     }
-    const allBtn=button(
-      shellText('settings.mergedAll',{count:grp.items.length}),
-      ()=>{activeFilter='all';syncFilterPills()},
-      shellText('settings.mergedAllTip'),
-    )
-    allBtn.className='settings-merged-pill is-active'
-    allBtn.dataset.filterId='all'
-    pills.append(allBtn)
 
     for(const item of grp.items){
       const itemTitle=item.title||item.packageTitle||item.rawPackageId
@@ -749,17 +1015,29 @@ function mountSettingsSections(grp,content,focusPanelId){
       pBtn.dataset.filterId=item.panelId
       pills.append(pBtn)
     }
-    bar.append(copy,pills)
-    content.append(bar)
+    const allBtn=button(
+      shellText('settings.mergedAll',{count:grp.items.length}),
+      ()=>{activeFilter='all';syncFilterPills()},
+      shellText('settings.mergedAllTip'),
+    )
+    allBtn.className='settings-merged-pill'
+    allBtn.dataset.filterId='all'
+    pills.append(allBtn)
+    content.append(pills)
+    queueMicrotask(syncFilterPills)
   }
 
   const stack=el('div',undefined,'settings-merged-stack')
   for(const item of grp.items){
-    const sec=el('section',undefined,`settings-merged-section${isMulti?' is-multi':''}`)
+    const sec=el('section',undefined,`settings-merged-section${isMulti&&activeFilter==='all'?' is-multi':''}`)
     sec.dataset.settingsPanelId=item.panelId
     sec.dataset.settingsPackageId=item.rawPackageId||item.packageId
     sectionNodes.set(item.panelId,sec)
-    mountSinglePluginSettingsSection(item,sec,grp.items.length)
+    sec.hidden=activeFilter!=='all'&&activeFilter!==item.panelId
+    if(!sec.hidden){
+      if(!grp.core&&activeFilter===item.panelId)load(item)
+      else observer.observe(sec)
+    }
     stack.append(sec)
   }
   content.append(stack)
@@ -779,6 +1057,7 @@ function showSettings(page,opts={}){
   const slot=ensureSettingsSlot()
   slot.container.hidden=surface!=='settings'
   const frame=el('div',undefined,'settings-layout')
+  frame.dataset.left=settingsMode
   const nav=el('nav',undefined,'setting-nav')
   const pluginPages=dock.settings().filter(Boolean)
   const corePages=[...coreSettingsPages,['about',shellText('settings.navCoreAbout')]]
@@ -792,46 +1071,133 @@ function showSettings(page,opts={}){
   viewSnapshots.set('settings',{page:activeSettings,scrollTop:scrollTarget})
 
   nav.setAttribute('aria-label',shellText('settings.ariaNav'))
-  nav.append(el('div',shellText('settings.navSystemGroup'),'setting-nav-group-label'))
+  const navTop=el('div',undefined,'setting-nav-top')
+  navTop.append(el('div',shellText('settings.navHeading'),'setting-nav-heading'))
+  const searchBox=el('label',undefined,'setting-nav-search')
+  searchBox.title=shellText('settings.navSearchTip')
+  const searchIcon=navSvg(['M10.5 16a5.5 5.5 0 1 0 0-11 5.5 5.5 0 0 0 0 11z','m15 15 4 4'])
+  const searchInput=el('input')
+  searchInput.type='text'
+  searchInput.value=settingsSearchQuery
+  searchInput.placeholder=shellText('settings.navSearchPlaceholder')
+  searchInput.title=shellText('settings.navSearchTip')
+  searchInput.setAttribute('aria-label',shellText('settings.navSearchTip'))
+  searchBox.append(searchIcon,searchInput)
+  navTop.append(searchBox)
+  nav.append(navTop)
+
+  const navEntries=[]
+  const sysLabel=el('div',shellText('settings.navSystemGroup'),'setting-nav-group-label')
+  nav.append(sysLabel)
   for(const [id,label] of corePages){
     const item=button('',()=>showSettings(id),label)
-    item.append(navSvg(NAV_ICONS[id]||NAV_ICONS.general),el('span',label,'setting-nav-label'))
+    item.setAttribute('aria-label',label)
+    const iconWrap=el('span',undefined,'setting-nav-icon')
+    iconWrap.append(navSvg(NAV_ICONS[id]||NAV_ICONS.general))
+    item.append(iconWrap,el('span',label,'setting-nav-label'))
     if(page===id)item.setAttribute('aria-current','page')
+    navEntries.push({node:item,group:'sys',id,hay:`${label} ${id}`.toLowerCase()})
     nav.append(item)
   }
 
+  let plugLabel=null
   if(pluginGroups.length>0){
-    nav.append(el('div',shellText('settings.navPluginsGroup'),'setting-nav-group-label is-sub-group'))
+    plugLabel=el('div',shellText('settings.navPluginsGroup'),'setting-nav-group-label is-sub-group')
+    nav.append(plugLabel)
     for(const grp of pluginGroups){
       const itemNames=grp.items.map(v=>v.title||v.packageTitle||v.rawPackageId).join('、')
       const tip=grp.items.length>1
         ?shellText('settings.navMergedTip',{label:grp.label,count:grp.items.length,items:itemNames})
         :shellText('settings.navSingleTip',{label:grp.label,item:itemNames})
       const item=button('',()=>showSettings(grp.id),tip)
-      item.append(navSvg(NAV_ICONS[grp.icon]||NAV_ICONS.plug),el('span',grp.label,'setting-nav-label'))
+      item.setAttribute('aria-label',grp.label)
+      const iconWrap=el('span',undefined,'setting-nav-icon')
+      iconWrap.append(navSvg(NAV_ICONS[grp.icon]||NAV_ICONS.plug))
+      item.append(iconWrap,el('span',grp.label,'setting-nav-label'))
       if(grp.items.length>1){
         item.append(el('span',String(grp.items.length),'setting-nav-count'))
       }
       if(page===grp.id)item.setAttribute('aria-current','page')
+      navEntries.push({node:item,group:'plug',id:grp.id,hay:`${grp.label} ${itemNames}`.toLowerCase()})
       nav.append(item)
     }
   }
 
+  const navEmpty=el('div',shellText('settings.navSearchEmpty'),'setting-nav-empty')
+  navEmpty.hidden=true
+  nav.append(navEmpty)
+
+  let placementCtrl=null
+  const applyNavFilter=()=>{
+    const q=settingsSearchQuery.trim().toLowerCase()
+    let sysVis=0,plugVis=0
+    for(const entry of navEntries){
+      const vis=!q||entry.id===page||entry.hay.includes(q)
+      entry.node.hidden=!vis
+      if(vis){
+        if(entry.group==='sys')sysVis+=1
+        else plugVis+=1
+      }
+    }
+    sysLabel.hidden=sysVis===0
+    if(plugLabel)plugLabel.hidden=plugVis===0
+    navEmpty.hidden=(sysVis+plugVis)>0
+    placementCtrl?.refresh?.()
+  }
+  searchInput.addEventListener('input',()=>{
+    settingsSearchQuery=searchInput.value
+    applyNavFilter()
+  })
+  if(settingsSearchQuery)applyNavFilter()
+
   const content=el('div',undefined,'content settings-pane')
   frame.append(nav,content)
 
-  if(page==='about')mountAboutSettings(content)
-  else mountCoreSettings(page,content,{bridge,el,button,message})
-  if(route.group)mountSettingsSections(route.group,content,route.focusPanelId)
-  slot.container.replaceChildren(buildViewHeader('设置'),frame)
+  if(page==='about'){
+    mountAboutSettings(content)
+  }else if(page==='placements'){
+    let alive=true
+    const placeholder={dispose(){alive=false},isBusy:()=>false}
+    closeSettingsPlugins.push(placeholder)
+    void import('./placement-settings.mjs').then(({mountPlacementSettings})=>{
+      if(!alive||!content.isConnected)return
+      placementCtrl=mountPlacementSettings(content,{
+        el,
+        button,
+        message,
+        getCatalog:()=>dock.getPlacementCatalog(),
+        updatePlacement:(packageKey,patch)=>dock.updatePlacement(packageKey,patch),
+        resetPlacements:()=>dock.resetPlacements(),
+        getSearchQuery:()=>settingsSearchQuery,
+      })
+      const idx=closeSettingsPlugins.indexOf(placeholder)
+      if(idx>=0)closeSettingsPlugins[idx]=placementCtrl
+      else closeSettingsPlugins.push(placementCtrl)
+      if(route.group)mountSettingsSections(route.group,placementCtrl?.attachedSlot||content,route.focusPanelId)
+    })
+  }else{
+    mountCoreSettings(page,content,{
+      bridge,
+      el,
+      button,
+      message,
+      openPage:targetPage=>showSettings(targetPage),
+    })
+  }
+  if(page!=='placements'&&route.group)mountSettingsSections(route.group,content,route.focusPanelId)
+  slot.container.replaceChildren(frame)
   area.scrollTop=scrollTarget
-  if(!scrollTarget)nav.querySelector('[aria-current]')?.focus()
+  if(!scrollTarget&&!opts.keepSearchFocus)nav.querySelector('[aria-current]')?.focus()
 }
 
 function mountAboutSettings(content){
-  const head=el('div',undefined,'settings-head')
-  const headText=el('div')
-  headText.append(el('h2',shellText('about.title')),el('p',shellText('about.subtitle'),'settings-sub'))
+  const head=el('div',undefined,'settings-head is-bordered')
+  const headText=el('div',undefined,'settings-head-copy')
+  headText.append(
+    el('div',shellText('settings.eyebrowSystem'),'settings-eyebrow'),
+    el('h2',shellText('about.title')),
+    el('p',shellText('about.subtitle'),'settings-sub'),
+  )
   head.append(headText)
   content.append(head,message(shellText('about.loading')))
 
@@ -944,6 +1310,10 @@ function mountAboutSettings(content){
 }
 
 bridge?.onShellCommand?.(async(command,params={})=>{
+  if(command==='window-close'){
+    const {closePluginFrames}=await import('./close-lifecycle.mjs')
+    return closePluginFrames(params)
+  }
   switch(command){
     case 'skin-state':
       return {
@@ -968,6 +1338,22 @@ bridge?.onShellCommand?.(async(command,params={})=>{
       return dock.getPresetSnapshot()
     case 'dock-apply':
       return dock.applyPresetSnapshot(params?.preset??params)
+    case 'placements-get':
+      return {
+        placements:dock.getPlacementCatalog(),
+        idleRelease:shellSettingsValues()['ui.pluginIdleRelease'],
+      }
+    case 'placements-apply':{
+      if(typeof params?.idleRelease==='string'&&params.idleRelease.trim()){
+        updateShellPreferences({'ui.pluginIdleRelease':params.idleRelease.trim()})
+      }
+      const placements=dock.applyPluginPlacementsSnapshot(params)
+      return {
+        ok:true,
+        placements,
+        idleRelease:shellSettingsValues()['ui.pluginIdleRelease'],
+      }
+    }
     case 'open-plugin':{
       const scope=params?.scope==='community'?'community':'official'
       const packageId=String(params?.packageId||'').trim()
@@ -982,8 +1368,7 @@ bridge?.onShellCommand?.(async(command,params={})=>{
     }
     case 'open-settings':{
       const targetPage=typeof params?.page==='string'&&params.page.trim()?params.page.trim():'general'
-      move('settings')
-      showSettings(targetPage)
+      move('settings',{page:targetPage})
       return {ok:true,page:activeSettings}
     }
     case 'open-home':

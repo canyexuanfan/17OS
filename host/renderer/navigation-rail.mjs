@@ -94,9 +94,20 @@ function stepWheelAnimation(){
   wheelRaf=requestAnimationFrame(stepWheelAnimation)
 }
 
+function navigationReady(){
+  if(!rail.inert)rail.dispatchEvent(new Event('rail-ready'))
+}
+
+// The last entry lands at a different time for every plugin count.
+// Keep the original animation cleanup as a fallback for absent events.
+rail?.addEventListener('animationend',event=>{
+  if(event.animationName==='navigation-land'&&event.target.id==='settings')navigationReady()
+})
+
 logo.addEventListener('click',()=>{
   const expanded=rail.inert
   clearTimeout(settleTimer)
+  if(!expanded)rail.dispatchEvent(new Event('rail-collapse'))
   delete rail.dataset.railSettled
   if(!expanded){
     hideFloatingTip()
@@ -109,7 +120,12 @@ logo.addEventListener('click',()=>{
   logo.title=label+' · Ctrl B'
   if(expanded){
     requestAnimationFrame(syncOverflowFade)
-    settleTimer=setTimeout(()=>{if(!rail.inert)rail.dataset.railSettled='true'},580)
+    if(isReducedMotion())navigationReady()
+    settleTimer=setTimeout(()=>{
+      if(rail.inert)return
+      rail.dataset.railSettled='true'
+      navigationReady()
+    },580)
   }
 })
 

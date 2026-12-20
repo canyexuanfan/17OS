@@ -1,7 +1,24 @@
+import {createGuestClose} from './close-lifecycle.mjs'
+let closeBridge
+import {relayEdgeTips} from './guest-tooltip.mjs'
 // Runs inside the isolated s17-plugin://<leaseToken>/ sandbox frame.
 // All capabilities flow exclusively through the Shell-provided MessagePort.
 const pending=new Map()
 const appearanceListeners=new Set()
+const placementListeners=new Set()
+let leftBinding=null,leftSequence=0
+function bindLeftPanel(options,listener){
+  if(typeof listener!=='function')throw TypeError('listener required')
+  const token=++leftSequence
+  leftBinding={token,listener}
+  port.postMessage({kind:'left-panel-bind',token,compact:options?.compact===true,
+    preferCompact:options?.preferCompact!==false,defaultMode:options?.defaultMode})
+  return ()=>{
+    if(leftBinding?.token!==token)return
+    leftBinding=null
+    port.postMessage({kind:'left-panel-unbind',token})
+  }
+}
 const homeSidebarToggleListeners=new Set()
 let port=null
 let nextId=0
@@ -53,12 +70,19 @@ function acceptHandshake(event){
   if(event.source!==parent||event.data?.kind!=='plugin-start'||event.ports.length!==1)return
   window.removeEventListener('message',acceptHandshake)
   port=event.ports[0]
+  closeBridge=createGuestClose(port)
+  const stopTips=relayEdgeTips(port)
   applyAppearance(event.data.appearance)
 
   port.onmessage=({data})=>{
     if(!data)return
+    if(data.kind==='plugin-close')return closeBridge.receive(data)
     if(data.kind==='plugin-appearance'){
       applyAppearance(data.appearance)
+      return
+    }
+    if(data.kind==='left-panel-mode'){
+      if(leftBinding?.token===data.token)leftBinding.listener(data.mode)
       return
     }
     if(data.kind==='plugin-toggle-home-sidebar'){
@@ -71,12 +95,23 @@ function acceptHandshake(event){
       document.documentElement.dataset.mergedPeers=String(Math.max(1,Number(data.mergedPeers)||1))
       return
     }
+    if(data.kind==='plugin-placements-changed'){
+      const items=Array.isArray(data.catalog)?data.catalog:[]
+      for(const fn of [...placementListeners]){
+        try{fn(items)}catch{}
+      }
+      return
+    }
     if(data.kind==='plugin-dispose'){
+      closeBridge.dispose()
+      stopTips()
       try{cleanupAutoHeight?.()}catch{}
       cleanupAutoHeight=null
       try{cleanupView?.()}catch{}
       cleanupView=null
+      leftBinding=null
       homeSidebarToggleListeners.clear()
+      placementListeners.clear()
       for(const [,item] of pending)item.reject(Error('plugin view disposed'))
       pending.clear()
       return
@@ -105,8 +140,10 @@ async function mountGuest({
   contributionId,
   entryPath,
   canManageLayout=false,
+  supportsPlacementCatalog=false,
+  canBindLeftPanel=false,
   hostHandlesHomeSidebar=false,
-  hostSurface='',
+  hostSurface='',resumeState='',
   mergedPeers=1,
   loadingCopy,
   errorCopy,
@@ -168,19 +205,60 @@ async function mountGuest({
     version,
     contributionId,
     surface:hostSurface||'default',
+    resumeState,
+    saveViewState(value){
+      if(typeof value==='string'&&value.length<=8192)port.postMessage({kind:'plugin-resume',value})
+    },
     getMergedPeers:()=>Math.max(1,Number(document.documentElement.dataset.mergedPeers)||1),
     canManageLayout:Boolean(canManageLayout),
+    ...(canBindLeftPanel?{bindLeftPanel}:{}),
     hostHandlesHomeSidebar:Boolean(hostHandlesHomeSidebar),
-    callSelf:(method,params=null)=>request('callSelf',{method,params}),
+    publishPageContext:value=>port.postMessage({kind:'page-context',value}),
+    callSelf:(method,params=null,options)=>request('callSelf',{method,params,
+      ...(options?.pageContext===true?{pageContext:true}:{})}),
     listProviders:capability=>request('listProviders',{capability}),
     callProvider:({packageId:targetPkg,capability,method,params=null})=>
       request('callProvider',{packageId:targetPkg,capability,method,params}),
     copyText:text=>request('copyText',{text}),
     notify:text=>request('notice',{text}),
+    getPrefs:()=>request('getPrefs',null).catch(()=>({})),
+    setPrefs:(patch,options=null)=>request('setPrefs',options?.replace===true?{patch,replace:true}:patch),
     toggleRail:()=>request('toggleRail',null),
     setStageExpanded:expanded=>request('setStageExpanded',{expanded:Boolean(expanded)}),
     getHomeDockLayout:()=>request('getHomeDockLayout',null),
     applyHomeDockLayout:preset=>request('applyHomeDockLayout',preset),
+    supportsPlacementCatalog:Boolean(supportsPlacementCatalog),
+    getPlacementCatalog:()=>request('getPlacementCatalog',null).catch(()=>[]),
+    updatePluginPlacement:(packageKey,patch)=>request('updatePluginPlacement',{packageKey,patch}),
+    resetPluginPlacements:()=>request('resetPluginPlacements',null),
+    popOutSubTabToDock:(packageKey,area='right')=>request('popOutSubTabToDock',{packageKey,area}),
+    reportSubTabViewport:state=>{
+      try{
+        port?.postMessage({
+          kind:'plugin-subtab-viewport',
+          activePackageKey:String(state?.activePackageKey||''),
+          visible:Boolean(state?.visible),
+          occluded:Boolean(state?.occluded),
+          rect:state?.rect||null,
+        })
+      }catch{}
+    },
+    reportWebviewViewport:state=>{
+      try{
+        port?.postMessage({
+          kind:'plugin-webview-viewport',
+          tabId:String(state?.tabId||''),
+          visible:Boolean(state?.visible),
+          occluded:Boolean(state?.occluded),
+          rect:state?.rect||null,
+        })
+      }catch{}
+    },
+    onPlacementsChange:listener=>{
+      if(typeof listener!=='function')return ()=>{}
+      placementListeners.add(listener)
+      return ()=>placementListeners.delete(listener)
+    },
     reportHomeSidebarState:state=>{
       try{
         port?.postMessage({
@@ -195,6 +273,7 @@ async function mountGuest({
       homeSidebarToggleListeners.add(listener)
       return ()=>homeSidebarToggleListeners.delete(listener)
     },
+    onBeforeClose:closeBridge.onBeforeClose,
     setBusy:busy=>{
       try{port?.postMessage({kind:'plugin-state',busy:Boolean(busy)})}catch{}
     },

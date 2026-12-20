@@ -1,8 +1,10 @@
 import {
+  tabPanels,
   closeWorkspacePanel,
   closeWorkspaceTab,
   computeHomeWorkbenchGeometry,
   conversationTab,
+  findWorkspacePanelLocation,
   moveWorkspacePanel,
   moveWorkspacePanelToDropZone,
   openWorkspacePanel,
@@ -15,6 +17,12 @@ import {
   updateWorkspaceTabMainSplitRatio,
 } from './workspace-dock-model.mjs'
 import {CentralPageRegistry,PageLifecycleController} from './central-pages.mjs'
+import {
+  resetAllPluginPlacements,
+  resolveEffectivePlacement,
+  subscribePluginPlacements,
+  updatePluginPlacementOverride,
+} from './plugin-placements.mjs'
 import {shellText} from './ui-text.mjs'
 
 const storageKey='s17.shell.dock.v1'
@@ -84,11 +92,23 @@ function sanitizeStashedList(list){
   return out
 }
 
-function initialDockUi(){
+function sanitizeTabUiSlice(raw,fallback=null){
+  const defRight=Number.isFinite(fallback?.rightRatio)?fallback.rightRatio:0.34
+  const defBottom=Number.isFinite(fallback?.bottomRatio)?fallback.bottomRatio:0.32
+  const defMax=typeof fallback?.maximizedGroupId==='string'?fallback.maximizedGroupId:''
+  return {
+    rightRatio:clamp(Number.isFinite(raw?.rightRatio)?raw.rightRatio:defRight,0.18,0.72),
+    bottomRatio:clamp(Number.isFinite(raw?.bottomRatio)?raw.bottomRatio:defBottom,0.18,0.68),
+    maximizedGroupId:typeof raw?.maximizedGroupId==='string'?raw.maximizedGroupId.slice(0,128):defMax,
+  }
+}
+
+export function initialDockUi(storage=globalThis.localStorage){
+  const defaultHomeUi=sanitizeTabUiSlice(null)
   const base={
-    rightRatio:0.34,
-    bottomRatio:0.32,
-    maximizedGroupId:'',
+    uiByTab:{
+      [conversationTab]:{...defaultHomeUi},
+    },
     emptyTabId:'',
     emptyRight:false,
     emptyBottom:false,
@@ -100,7 +120,7 @@ function initialDockUi(){
     stashedByTab:{},
   }
   try{
-    const raw=localStorage.getItem(uiStorageKey)
+    const raw=storage?.getItem?.(uiStorageKey)
     if(!raw||raw.length>16384)return base
     const parsed=JSON.parse(raw)
     if(!parsed||typeof parsed!=='object')return base
@@ -120,10 +140,18 @@ function initialDockUi(){
         }
       }
     }
+    const legacyHome=sanitizeTabUiSlice(parsed)
+    const uiByTab={
+      [conversationTab]:sanitizeTabUiSlice(parsed.uiByTab?.[conversationTab],legacyHome),
+    }
+    if(parsed.uiByTab&&typeof parsed.uiByTab==='object'){
+      for(const [tabId,slice] of Object.entries(parsed.uiByTab).slice(0,16)){
+        if(!tabId||tabId===conversationTab||!slice||typeof slice!=='object')continue
+        uiByTab[tabId]=sanitizeTabUiSlice(slice)
+      }
+    }
     return {
-      rightRatio:clamp(Number.isFinite(parsed.rightRatio)?parsed.rightRatio:0.34,0.18,0.72),
-      bottomRatio:clamp(Number.isFinite(parsed.bottomRatio)?parsed.bottomRatio:0.32,0.18,0.68),
-      maximizedGroupId:typeof parsed.maximizedGroupId==='string'?parsed.maximizedGroupId.slice(0,128):'',
+      uiByTab,
       emptyTabId:'',
       emptyRight:false,
       emptyBottom:false,
@@ -153,13 +181,16 @@ export function createWorkspaceDock({
   openAboutSettings=null,
   toggleMarket,
   isMarketActive,
+  isSurfaceActive=()=>Boolean(isMarketActive?.()),
   onMarketChanged,
   onSettingsChanged,
   onActionsChanged,
   onComposerChanged,
+  onPlacementsChanged=null,
   onHomeGeometryChange=null,
   runAction,
   getAppearance=null,
+  getIdleReleaseMs=()=>20_000,
   recordNotice=null,
   onToggleRail=null,
   button,
@@ -169,6 +200,13 @@ export function createWorkspaceDock({
   const railSlot=document.querySelector('[data-slot=left]')
   const marketSlot=document.querySelector('#rail-market-slot')
   const frame=el('section',undefined,'workspace-dock')
+  const homeTabBar=el('div',undefined,'dock-home-tabbar dock-panel-controls')
+  homeTabBar.hidden=true
+  const homeTabsStrip=el('div',undefined,'dock-pane-tabs')
+  const homeActionsBar=el('div',undefined,'dock-pane-actions')
+  const homeAddPopover=el('div',undefined,'dock-add-popover')
+  homeAddPopover.hidden=true
+  homeTabBar.append(homeTabsStrip,homeActionsBar,homeAddPopover)
   const panels=new Map()
   const emptyLaunchers=new Map()
   const splitterNodes=new Map()
@@ -176,8 +214,36 @@ export function createWorkspaceDock({
   let registered=new Set()
   let layout=initialLayout()
   let dockUi=initialDockUi()
+  function tabUi(tabId=layout.active||conversationTab){
+    const id=typeof tabId==='string'&&tabId?tabId:conversationTab
+    if(!dockUi.uiByTab||typeof dockUi.uiByTab!=='object')dockUi.uiByTab={}
+    let slice=dockUi.uiByTab[id]
+    if(!slice){
+      slice=sanitizeTabUiSlice(null)
+      dockUi.uiByTab[id]=slice
+    }
+    return slice
+  }
+  Object.defineProperties(dockUi,{
+    rightRatio:{
+      enumerable:true,
+      get(){return tabUi().rightRatio},
+      set(v){tabUi().rightRatio=clamp(Number.isFinite(v)?v:0.34,0.18,0.72)},
+    },
+    bottomRatio:{
+      enumerable:true,
+      get(){return tabUi().bottomRatio},
+      set(v){tabUi().bottomRatio=clamp(Number.isFinite(v)?v:0.32,0.18,0.68)},
+    },
+    maximizedGroupId:{
+      enumerable:true,
+      get(){return tabUi().maximizedGroupId},
+      set(v){tabUi().maximizedGroupId=typeof v==='string'?v.slice(0,128):''},
+    },
+  })
   let signed=new Map()
   let settings=new Map()
+  let subTabs=new Map()
   let composerView
   let hasMarket=false
   let visible=true
@@ -185,7 +251,7 @@ export function createWorkspaceDock({
   let openAddPopoverGroupId=''
   let activePointerDrag=null
   let suppressTabClickUntil=0
-  let latestGeom=null
+  let latestGeom=null,primaryInstance=null
   let lastHomeState={
     visible:true,
     onHomeTab:true,
@@ -194,16 +260,170 @@ export function createWorkspaceDock({
     rightOpen:false,
     bottomOpen:false,
     hasMaximizedPane:false,
+    hasHomeTabBar:false,
     hasDockPanes:false,
     conversationRect:{x:0,y:0,width:100,height:100},
   }
 
+  function mainGroupsOfTab(node,out=[]){
+    if(!node)return out
+    if(node.kind==='split'){
+      mainGroupsOfTab(node.first,out)
+      mainGroupsOfTab(node.second,out)
+    }else if(node.kind==='group'){
+      out.push(node)
+    }
+    return out
+  }
+
+  function renderHomeTabBar(geom){
+    const isMaxHome=Boolean(geom.maximizedGroupId&&geom.maximizedTabs?.length>1)
+    const homeGroup=geom.homeMainGroup
+    const showHomeTabBar=Boolean(
+      geom.onHomeTab&&geom.conversationRect&&
+      (isMaxHome||(homeGroup?.panels?.length||0)>1),
+    )
+    if(!showHomeTabBar){
+      homeTabBar.hidden=true
+      homeAddPopover.hidden=true
+      homeTabsStrip.replaceChildren()
+      homeActionsBar.replaceChildren()
+      homeAddPopover.replaceChildren()
+      return false
+    }
+    if(!homeTabBar.isConnected)frame.append(homeTabBar)
+    homeTabBar.hidden=false
+    const r=geom.conversationRect
+    homeTabBar.style.left=r.x+'%'
+    homeTabBar.style.top=r.y+'%'
+    homeTabBar.style.width=r.width+'%'
+
+    const tabEntries=isMaxHome
+      ?geom.maximizedTabs
+      :(homeGroup?.panels||[]).map(p=>({
+          groupId:homeGroup.id,
+          area:'main',
+          panel:p,
+          isConversation:p.instance===conversationTab,
+        }))
+
+    homeTabsStrip.replaceChildren()
+    for(const item of tabEntries){
+      const isConv=Boolean(item.isConversation)
+      const itemEntry=isConv?null:signed.get(key(item.panel))
+      const itemTitle=isConv?shellText('dock.homeTab'):(itemEntry?.title??item.panel.panelId)
+      const isActive=isConv
+      const chip=el('div',undefined,'dock-pane-tab-chip'+(isActive?' is-active':''))
+      const tabBtn=el('button',undefined,'dock-pane-tab-btn')
+      tabBtn.type='button'
+      tabBtn.title=itemTitle
+      tabBtn.setAttribute('aria-label',itemTitle)
+      if(isConv){
+        tabBtn.append(dockSvg('plug'),el('span',itemTitle,'dock-pane-tab-label'))
+      }else{
+        tabBtn.append(panelIconSvg(itemEntry),el('span',itemTitle,'dock-pane-tab-label'))
+      }
+      tabBtn.addEventListener('click',()=>{
+        openAddPopoverGroupId=''
+        if(isActive)return
+        if(isMaxHome){
+          dockUi.maximizedGroupId=item.groupId
+          persistDockUi()
+        }
+        const next=selectWorkspacePanel(layout,item.panel.instance)
+        if(next)apply(next)
+        else render()
+      })
+      chip.append(tabBtn)
+      if(!isConv){
+        const closeTabTip=shellText('dock.closeTabTip',{title:itemTitle})
+        const closeTabBtn=el('button',undefined,'dock-pane-tab-close')
+        closeTabBtn.type='button'
+        closeTabBtn.title=closeTabTip
+        closeTabBtn.setAttribute('aria-label',closeTabTip)
+        closeTabBtn.append(dockSvg('close'))
+        closeTabBtn.addEventListener('click',ev=>{
+          ev.stopPropagation()
+          openAddPopoverGroupId=''
+          if(isMaxHome&&tabEntries.length<=2){
+            dockUi.maximizedGroupId=''
+            persistDockUi()
+          }
+          const next=closeWorkspacePanel(layout,item.panel.instance)
+          if(next)apply(next)
+        })
+        chip.append(closeTabBtn)
+      }
+      homeTabsStrip.append(chip)
+    }
+
+    const homeGroupId=homeGroup?.id||'home-main'
+    const addTabBtn=iconBtn(
+      'plus',
+      shellText('dock.addTabTip'),
+      ev=>{
+        ev.stopPropagation()
+        openAddPopoverGroupId=openAddPopoverGroupId===homeGroupId?'':homeGroupId
+        render()
+        if(openAddPopoverGroupId===homeGroupId)homeAddPopover.querySelector('button')?.focus({preventScroll:true})
+      },
+      openAddPopoverGroupId===homeGroupId?'is-active':'',
+    )
+    addTabBtn.setAttribute('aria-expanded',String(openAddPopoverGroupId===homeGroupId))
+    addTabBtn.dataset.addDockTab='1'
+    homeTabsStrip.append(addTabBtn)
+
+    const showPop=openAddPopoverGroupId===homeGroupId
+    homeAddPopover.hidden=!showPop
+    if(showPop){
+      homeAddPopover.replaceChildren(el('div',shellText('dock.addPopoverTitle'),'dock-add-popover-head'))
+      const inGroupKeys=new Set(tabEntries.filter(t=>!t.isConversation).map(t=>key(t.panel)))
+      const candidates=workbenchPanelCandidates(layout.active).filter(c=>!inGroupKeys.has(key(c)))
+      if(!candidates.length){
+        homeAddPopover.append(el('p',shellText('dock.addPopoverEmpty'),'dock-add-empty'))
+      }else{
+        for(const cand of candidates){
+          const opt=el('button',undefined,'dock-add-option')
+          opt.type='button'
+          opt.title=shellText('dock.emptyCardTip',{title:cand.title,version:cand.version})
+          const optLeft=el('span',undefined,'dock-add-option-left')
+          optLeft.append(panelIconSvg(cand),el('span',cand.title))
+          opt.append(optLeft,el('span','v'+cand.version,'dock-add-option-ver'))
+          opt.addEventListener('click',()=>{
+            openAddPopoverGroupId=''
+            openPanelInActiveTab(cand,'main',homeGroupId)
+          })
+          homeAddPopover.append(opt)
+        }
+      }
+    }else{
+      homeAddPopover.replaceChildren()
+    }
+
+    homeActionsBar.replaceChildren()
+    if(isMaxHome){
+      homeActionsBar.append(iconBtn(
+        'restore',
+        shellText('dock.restoreTip'),
+        ()=>{
+          dockUi.maximizedGroupId=''
+          persistDockUi()
+          render()
+        },
+        'is-active',
+      ))
+    }
+    return true
+  }
+
   function effectiveDockUiForActiveTab(){
-    const sameTab=dockUi.emptyTabId===layout.active
+    const activeTabId=layout.active||conversationTab
+    const activeSlice=tabUi(activeTabId)
+    const sameTab=dockUi.emptyTabId===activeTabId
     return {
-      rightRatio:dockUi.rightRatio,
-      bottomRatio:dockUi.bottomRatio,
-      maximizedGroupId:dockUi.maximizedGroupId,
+      rightRatio:activeSlice.rightRatio,
+      bottomRatio:activeSlice.bottomRatio,
+      maximizedGroupId:activeSlice.maximizedGroupId,
       emptyRight:sameTab&&dockUi.emptyRight,
       emptyBottom:sameTab&&dockUi.emptyBottom,
       emptyMainSplit:sameTab&&dockUi.emptyMainSplit,
@@ -221,12 +441,33 @@ export function createWorkspaceDock({
     try{localStorage.setItem(storageKey,JSON.stringify(layout))}catch{}
   }
 
+  function pruneClosedTabUiState(currentLayout=layout){
+    const liveTabIds=new Set((currentLayout?.tabs||[]).map(t=>t.id))
+    liveTabIds.add(conversationTab)
+    const cleanUiByTab={}
+    for(const [id,slice] of Object.entries(dockUi.uiByTab||{})){
+      if(!liveTabIds.has(id))continue
+      cleanUiByTab[id]=sanitizeTabUiSlice(slice)
+    }
+    if(!cleanUiByTab[conversationTab])cleanUiByTab[conversationTab]=sanitizeTabUiSlice(null)
+    dockUi.uiByTab=cleanUiByTab
+    const cleanStashedByTab={}
+    for(const [id,areas] of Object.entries(dockUi.stashedByTab||{})){
+      if(id===conversationTab||!liveTabIds.has(id))continue
+      cleanStashedByTab[id]=areas
+    }
+    dockUi.stashedByTab=cleanStashedByTab
+  }
+
   function persistDockUi(){
+    pruneClosedTabUiState(layout)
+    const homeSlice=tabUi(conversationTab)
     try{
       localStorage.setItem(uiStorageKey,JSON.stringify({
-        rightRatio:dockUi.rightRatio,
-        bottomRatio:dockUi.bottomRatio,
-        maximizedGroupId:dockUi.maximizedGroupId,
+        rightRatio:homeSlice.rightRatio,
+        bottomRatio:homeSlice.bottomRatio,
+        maximizedGroupId:homeSlice.maximizedGroupId,
+        uiByTab:dockUi.uiByTab,
         stashed:dockUi.stashed,
         stashedByTab:dockUi.stashedByTab,
       }))
@@ -238,29 +479,50 @@ export function createWorkspaceDock({
     if(next.active!==layout.active&&dockUi.emptyTabId&&dockUi.emptyTabId!==next.active){
       clearTransientEmptySlots()
     }
+    const tabCountChanged=next.tabs.length!==layout.tabs.length
     layout=next
     persistLayout()
+    if(tabCountChanged)persistDockUi()
     render()
     return true
   }
 
   function openTopLevelPanel({packageId,panelId}){
-    moveHome()
-    dockUi.maximizedGroupId=''
-    clearTransientEmptySlots()
-    persistDockUi()
+    const fromOverlay=Boolean(isSurfaceActive?.())
+    const existingLoc=findWorkspacePanelLocation(layout,{packageId,panelId})
+    if(existingLoc){
+      if(!fromOverlay&&layout.active===existingLoc.tabId){
+        const slice=tabUi(existingLoc.tabId)
+        if(slice.maximizedGroupId&&slice.maximizedGroupId!==existingLoc.groupId){
+          slice.maximizedGroupId=existingLoc.groupId
+          persistDockUi()
+        }
+        const next=selectWorkspacePanel(layout,existingLoc.panel.instance)
+        if(next)apply(next)
+        else render()
+        moveHome()
+        return
+      }
+      const switched=selectWorkspaceTab(layout,existingLoc.tabId)
+      if(switched&&switched.active!==layout.active){
+        apply(switched)
+      }else{
+        render()
+      }
+      moveHome()
+      return
+    }
     apply(openWorkspacePanel(layout,{packageId,panelId},crypto.randomUUID()))
+    moveHome()
   }
 
   function openPanelInActiveTab({packageId,panelId},targetArea='right',targetGroupId=null){
-    moveHome()
     const targetTabId=layout.active||conversationTab
     if(dockUi.emptyTabId===targetTabId){
       if(targetArea==='right')dockUi.emptyRight=false
       if(targetArea==='bottom')dockUi.emptyBottom=false
       if(targetArea==='main')dockUi.emptyMainSplit=false
     }
-    persistDockUi()
     const next=openWorkspacePanelInTabArea(
       layout,
       {packageId,panelId},
@@ -269,17 +531,43 @@ export function createWorkspaceDock({
       targetGroupId,
       targetTabId,
     )
-    if(next)apply(next)
-    else render()
+    if(next){
+      const placedLoc=findWorkspacePanelLocation(next,{packageId,panelId})
+      if(placedLoc){
+        const destSlice=tabUi(placedLoc.tabId)
+        if(destSlice.maximizedGroupId&&destSlice.maximizedGroupId!==placedLoc.groupId){
+          destSlice.maximizedGroupId=placedLoc.groupId
+        }
+      }
+      persistDockUi()
+      apply(next)
+    }else{
+      persistDockUi()
+      render()
+    }
+    moveHome()
   }
 
   function openPanelSmart(entry){
     if(!entry)return
     if(entry.railTitle||entry.tabTitle){
       openTopLevelPanel(entry)
-    }else{
-      openPanelInActiveTab(entry,'right')
+      return
     }
+    const existingLoc=findWorkspacePanelLocation(layout,entry)
+    if(existingLoc){
+      const destSlice=tabUi(existingLoc.tabId)
+      if(destSlice.maximizedGroupId&&destSlice.maximizedGroupId!==existingLoc.groupId){
+        destSlice.maximizedGroupId=existingLoc.groupId
+        persistDockUi()
+      }
+      const next=selectWorkspacePanel(layout,existingLoc.panel.instance)
+      if(next)apply(next)
+      else render()
+      moveHome()
+      return
+    }
+    openPanelInActiveTab(entry,'right')
   }
 
   function syncRailActiveStates(geom){
@@ -333,53 +621,53 @@ export function createWorkspaceDock({
   function renderTabs(view){
     tabsSlot.replaceChildren()
     const destinations=[...signed.values()].filter(panel=>panel.tabTitle)
-    const nonHomeTabs=view.tabs.filter(t=>t.id!==conversationTab)
-    // Single-Page Clean Stage: when 0 plugin tabs are open, or only 1 rail-backed plugin page is open
-    // (already directly reachable & highlighted on the left navigation rail alongside Home), do not show redundant top tabs.
-    if(!destinations.length&&(nonHomeTabs.length===0||(nonHomeTabs.length===1&&isRailBackedTab(nonHomeTabs[0].id)))){
+    const topOnlyTabs=view.tabs.filter(t=>t.id!==conversationTab&&!isRailBackedTab(t.id))
+    // Rail-backed plugin pages and Home already have permanent icons & active indicators on the left navigation rail;
+    // never duplicate them in the top titlebar even when multiple rail-backed pages have been opened.
+    if(!destinations.length&&topOnlyTabs.length===0){
       return
     }
-    const nav=el('nav',undefined,'dock-tab-list')
-    nav.setAttribute('role','tablist')
-    nav.setAttribute('aria-label',shellText('dock.tabsAria'))
-    const focusActive=()=>tabsSlot.querySelector('[aria-selected=true]')?.focus()
-    for(const [index,{id,label}] of view.tabs.entries()){
-      const active=id===view.active
-      const tabText=label??shellText('dock.homeTab')
-      const tab=button(tabText,()=>{apply(selectWorkspaceTab(layout,id));focusActive()},tabText)
-      tab.setAttribute('role','tab')
-      tab.setAttribute('aria-controls','active-surface')
-      tab.setAttribute('aria-selected',String(active))
-      tab.tabIndex=active?0:-1
-      tab.addEventListener('keydown',event=>{
-        if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey)return
-        if(event.key==='Delete'&&id!==conversationTab){
+    if(topOnlyTabs.length){
+      const nav=el('nav',undefined,'dock-tab-list')
+      nav.setAttribute('role','tablist')
+      nav.setAttribute('aria-label',shellText('dock.tabsAria'))
+      const focusActive=()=>tabsSlot.querySelector('[aria-selected=true]')?.focus()
+      for(const [index,{id,label}] of topOnlyTabs.entries()){
+        const active=id===view.active
+        const tabText=label??id
+        const tab=button(tabText,()=>{apply(selectWorkspaceTab(layout,id));focusActive()},tabText)
+        tab.setAttribute('role','tab')
+        tab.setAttribute('aria-controls','active-surface')
+        tab.setAttribute('aria-selected',String(active))
+        tab.tabIndex=active?0:(index===0&&!topOnlyTabs.some(t=>t.id===view.active)?0:-1)
+        tab.addEventListener('keydown',event=>{
+          if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey)return
+          if(event.key==='Delete'){
+            event.preventDefault()
+            apply(closeWorkspaceTab(layout,id))
+            focusActive()
+            return
+          }
+          if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
           event.preventDefault()
-          apply(closeWorkspaceTab(layout,id))
+          const offset=event.key==='ArrowLeft'?-1:1
+          if(event.altKey){
+            if(['ArrowLeft','ArrowRight'].includes(event.key))apply(reorderWorkspaceTab(layout,id,offset))
+          }else{
+            const next=event.key==='Home'?0:event.key==='End'?topOnlyTabs.length-1:
+              (index+offset+topOnlyTabs.length)%topOnlyTabs.length
+            apply(selectWorkspaceTab(layout,topOnlyTabs[next].id))
+          }
           focusActive()
-          return
-        }
-        if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
-        event.preventDefault()
-        const offset=event.key==='ArrowLeft'?-1:1
-        if(event.altKey){
-          if(['ArrowLeft','ArrowRight'].includes(event.key))apply(reorderWorkspaceTab(layout,id,offset))
-        }else{
-          const next=event.key==='Home'?0:event.key==='End'?view.tabs.length-1:
-            (index+offset+view.tabs.length)%view.tabs.length
-          apply(selectWorkspaceTab(layout,view.tabs[next].id))
-        }
-        focusActive()
-      })
-      nav.append(tab)
-      if(id!==conversationTab){
+        })
+        nav.append(tab)
         const closeTip=shellText('dock.closeGlobalTab',{label:tabText})
         const closeBtn=button('×',()=>{apply(closeWorkspaceTab(layout,id));focusActive()},closeTip)
         closeBtn.setAttribute('aria-label',closeTip)
         nav.append(closeBtn)
       }
+      tabsSlot.append(nav)
     }
-    tabsSlot.append(nav)
     if(destinations.length){
       const shortcuts=el('div',undefined,'dock-tab-list')
       for(const panel of destinations)shortcuts.append(button(panel.tabTitle,()=>openTopLevelPanel(panel),panel.tabTitle))
@@ -397,6 +685,100 @@ export function createWorkspaceDock({
     return btn
   }
 
+  function buildPlacementCatalog(){
+    const byPkg=new Map()
+    let orderIdx=0
+    const ensureEntry=entry=>{
+      if(!entry||entry.dockable===false||entry.surface==='market'||entry.railTitle||entry.tabTitle)return null
+      if(composerView&&entry.packageId===composerView.packageId)return null
+      const pkgKey=entry.rawPackageId||entry.packageId
+      let row=byPkg.get(pkgKey)
+      if(!row){
+        orderIdx+=10
+        row={
+          packageKey:pkgKey,
+          packageId:entry.packageId,
+          rawPackageId:entry.rawPackageId||entry.packageId,
+          title:entry.title,
+          packageTitle:entry.packageTitle||entry.title,
+          summary:entry.packageSummary||'',
+          category:entry.category||'',
+          version:entry.version,
+          iconPaths:entry.iconPaths||null,
+          panelEntry:null,
+          subTabEntry:null,
+          hasConversationSettings:false,
+          naturalOrder:orderIdx,
+        }
+        byPkg.set(pkgKey,row)
+      }else{
+        if(!row.summary&&entry.packageSummary)row.summary=entry.packageSummary
+        if(!row.category&&entry.category)row.category=entry.category
+        if(!row.packageTitle&&entry.packageTitle)row.packageTitle=entry.packageTitle
+      }
+      return row
+    }
+    for(const panel of signed.values()){
+      const row=ensureEntry(panel)
+      if(row&&!row.panelEntry){
+        row.panelEntry=panel
+        if(!row.iconPaths&&panel.iconPaths)row.iconPaths=panel.iconPaths
+      }
+    }
+    for(const tab of subTabs.values()){
+      const row=ensureEntry(tab)
+      if(row&&!row.subTabEntry){
+        row.subTabEntry=tab
+        row.title=tab.title||row.title
+        if(tab.iconPaths)row.iconPaths=tab.iconPaths
+      }
+    }
+    for(const st of settings.values()){
+      const pkgKey=st.rawPackageId||st.packageId
+      const row=byPkg.get(pkgKey)
+      if(row){
+        if(!row.summary&&st.packageSummary)row.summary=st.packageSummary
+        if(!row.category&&st.category)row.category=st.category
+        if(st.settingsTarget==='cat:conversation'){
+          row.hasConversationSettings=true
+        }
+      }
+    }
+    const items=[]
+    for(const row of byPkg.values()){
+      const viewTarget=row.subTabEntry||row.panelEntry
+      if(!viewTarget||!viewTarget.contributionId)continue
+      const eff=resolveEffectivePlacement({
+        packageKey:row.packageKey,
+        hasConversationTab:Boolean(row.subTabEntry),
+        hasPanel:Boolean(row.panelEntry),
+        hasConversationSettings:row.hasConversationSettings,
+        naturalOrder:row.naturalOrder,
+      })
+      items.push({
+        packageKey:row.packageKey,
+        packageId:row.packageId,
+        rawPackageId:row.rawPackageId,
+        title:row.title,
+        packageTitle:row.packageTitle||row.title,
+        panelTitle:row.panelEntry?.title||row.title,
+        subTabTitle:row.subTabEntry?.title||row.title,
+        summary:row.summary||'',
+        category:row.category||'',
+        version:row.version,
+        iconPaths:row.iconPaths,
+        subTabContributionId:viewTarget.contributionId,
+        leaseActivation:viewTarget.lease?.activation??'',
+        panelId:row.panelEntry?.panelId||null,
+        hasPanel:Boolean(row.panelEntry),
+        hasConversationTab:Boolean(row.subTabEntry),
+        hasConversationSettings:row.hasConversationSettings,
+        ...eff,
+      })
+    }
+    return items.sort((a,b)=>(a.order-b.order)||a.title.localeCompare(b.title,'zh-CN'))
+  }
+
   function workbenchPanelCandidates(forTabId=layout.active){
     const onHome=forTabId===conversationTab
     const activeTab=layout.tabs.find(t=>t.id===forTabId)
@@ -406,23 +788,14 @@ export function createWorkspaceDock({
       while(leadGroup&&leadGroup.kind==='split')leadGroup=leadGroup.first
       primaryPkg=leadGroup?.panels?.[0]?.packageId??null
     }
-    const list=[...signed.values()].filter(item=>{
-      if(item.packageId==='shiqi.marketplace')return false
-      // On Home, shiqi.conversation is already the primary #ambient-zero stage; on professional plugin pages, expose it so Agent can be summoned in any pane!
-      if(onHome&&item.rawPackageId==='shiqi.conversation')return false
-      if(primaryPkg&&item.packageId===primaryPkg)return false
-      return true
-    })
-    list.sort((a,b)=>{
-      const aConv=a.rawPackageId==='shiqi.conversation'?0:1
-      const bConv=b.rawPackageId==='shiqi.conversation'?0:1
-      if(aConv!==bConv)return aConv-bConv
-      const aTerm=a.rawPackageId==='shiqi.terminal'?0:1
-      const bTerm=b.rawPackageId==='shiqi.terminal'?0:1
-      if(aTerm!==bTerm)return aTerm-bTerm
-      return 0
-    })
-    return list
+    const dockAllowed=new Map(buildPlacementCatalog().map(item=>[item.packageId,item.showInDock]))
+    // The contribution key already deduplicates instances. Keep declaration
+    // order for ties and leave existing user layouts undisturbed.
+    return [...signed.values()].filter(item=>
+      item.dockable!==false&&
+      item.packageId!==primaryPkg&&
+      (item.railTitle||item.tabTitle||dockAllowed.get(item.packageId)!==false),
+    ).sort((a,b)=>(a.dockPriority??2)-(b.dockPriority??2))
   }
 
   function closeEntireCell(cell){
@@ -465,13 +838,13 @@ export function createWorkspaceDock({
     const mainW=geom?.mainWidth??100
     const mainH=geom?.mainHeight??100
 
-    // 1. Top titlebar / upper lip -> promote to independent global tab
+    // 1. Top titlebar / upper lip -> promote non-rail panel to independent global tab
     if(relY<0||(relY<=7&&relX>=12&&relX<=88)){
       const activeTab=layout.tabs.find(t=>t.id===layout.active)
       const totalPanelsInTab=activeTab
         ?(geom?.onHomeTab?1:0)+(geom?.panes?.reduce((n,c)=>n+(c.panels?.length||0),0)||0)
         :1
-      if(geom?.onHomeTab||totalPanelsInTab>1){
+      if(!dragInfo?.entry?.railTitle&&(geom?.onHomeTab||totalPanelsInTab>1)){
         return {
           kind:'tab',
           label:shellText('dock.dropZone.tab'),
@@ -722,6 +1095,14 @@ export function createWorkspaceDock({
     const actionsBar=el('div',undefined,'dock-pane-actions')
     const addPopover=el('div',undefined,'dock-add-popover')
     addPopover.hidden=true
+    header.addEventListener('keydown',event=>{
+      if(event.key!=='Escape'||addPopover.hidden)return
+      event.preventDefault()
+      event.stopPropagation()
+      openAddPopoverGroupId=''
+      render()
+      header.querySelector('[data-add-dock-tab]')?.focus({preventScroll:true})
+    })
 
     header.addEventListener('dragover',event=>{
       if(event.dataTransfer?.types.includes(dragType))event.preventDefault()
@@ -774,6 +1155,7 @@ export function createWorkspaceDock({
       runtimeController:null,
       runtimeOpening:0,
       disposeRuntime(){
+        mountState.leftPanel=null
         mountState.runtimeOpening++
         mountState.runtimeKey=''
         mountState.runtimeController?.dispose()
@@ -850,55 +1232,95 @@ export function createWorkspaceDock({
 
     // 1. Multi-tab strip + [+] add plugin tab button
     mount.tabsStrip.replaceChildren()
-    for(const item of choices){
-      const itemEntry=signed.get(key(item))
-      const itemTitle=itemEntry?.title??item.panelId
+    const isUnifiedMax=Boolean(maximized&&Array.isArray(geom?.maximizedTabs)&&geom.maximizedTabs.length>1)
+    const tabEntries=isUnifiedMax
+      ?geom.maximizedTabs
+      :choices.map(p=>({
+          groupId,
+          area:cellArea,
+          panel:p,
+          isConversation:p.instance===conversationTab,
+        }))
+    for(const tabItem of tabEntries){
+      const item=tabItem.panel
+      const isConv=Boolean(tabItem.isConversation)
+      const itemEntry=isConv?null:signed.get(key(item))
+      const itemTitle=isConv?shellText('dock.homeTab'):(itemEntry?.title??item.panelId)
       const isActive=item.instance===panel.instance
       const chip=el('div',undefined,'dock-pane-tab-chip'+(isActive?' is-active':''))
 
       const tabBtn=el('button',undefined,'dock-pane-tab-btn')
       tabBtn.type='button'
-      tabBtn.title=shellText('dock.dragTabTip',{title:itemTitle})
+      tabBtn.title=isConv?itemTitle:shellText('dock.dragTabTip',{title:itemTitle})
       tabBtn.setAttribute('aria-label',itemTitle)
-      tabBtn.append(panelIconSvg(itemEntry),el('span',itemTitle,'dock-pane-tab-label'))
+      if(isConv){
+        tabBtn.append(dockSvg('plug'),el('span',itemTitle,'dock-pane-tab-label'))
+      }else{
+        tabBtn.append(panelIconSvg(itemEntry),el('span',itemTitle,'dock-pane-tab-label'))
+      }
       tabBtn.addEventListener('click',ev=>{
         if(performance.now()<suppressTabClickUntil){
           ev.preventDefault()
           return
         }
         openAddPopoverGroupId=''
-        if(!isActive)apply(selectWorkspacePanel(layout,item.instance))
-      })
-      bindPointerDockDrag(tabBtn,()=>({
-        instance:item.instance,
-        title:itemTitle,
-        entry:itemEntry,
-        sourceGroupId:groupId,
-        sourceArea:cellArea,
-        sourceCount:choices.length,
-      }))
-
-      const closeTabTip=shellText('dock.closeTabTip',{title:itemTitle})
-      const closeTabBtn=el('button',undefined,'dock-pane-tab-close')
-      closeTabBtn.type='button'
-      closeTabBtn.title=closeTabTip
-      closeTabBtn.setAttribute('aria-label',closeTabTip)
-      closeTabBtn.append(dockSvg('close'))
-      closeTabBtn.addEventListener('click',ev=>{
-        ev.stopPropagation()
-        openAddPopoverGroupId=''
-        if(choices.length===1&&(cellArea==='right'||cellArea==='bottom')){
-          stashAndCollapseActiveTabArea(cellArea)
+        if(isActive)return
+        if(isUnifiedMax&&tabItem.groupId!==groupId){
+          dockUi.maximizedGroupId=tabItem.groupId
+          persistDockUi()
+          const next=selectWorkspacePanel(layout,item.instance)
+          if(next)apply(next)
+          else render()
           return
         }
-        if(choices.length===1&&dockUi.maximizedGroupId===groupId){
-          dockUi.maximizedGroupId=''
-          persistDockUi()
-        }
-        apply(closeWorkspacePanel(layout,item.instance))
+        apply(selectWorkspacePanel(layout,item.instance))
       })
+      if(!isConv){
+        bindPointerDockDrag(tabBtn,()=>({
+          instance:item.instance,
+          title:itemTitle,
+          entry:itemEntry,
+          sourceGroupId:tabItem.groupId,
+          sourceArea:tabItem.area,
+          sourceCount:tabItem.groupId===groupId?choices.length:1,
+        }))
+      }
 
-      chip.append(tabBtn,closeTabBtn)
+      chip.append(tabBtn)
+      if(!isConv){
+        const closeTabTip=shellText('dock.closeTabTip',{title:itemTitle})
+        const closeTabBtn=el('button',undefined,'dock-pane-tab-close')
+        closeTabBtn.type='button'
+        closeTabBtn.title=closeTabTip
+        closeTabBtn.setAttribute('aria-label',closeTabTip)
+        closeTabBtn.append(dockSvg('close'))
+        closeTabBtn.addEventListener('click',ev=>{
+          ev.stopPropagation()
+          openAddPopoverGroupId=''
+          if(isUnifiedMax){
+            const remaining=tabEntries.filter(t=>t.panel.instance!==item.instance)
+            if(remaining.length<=1){
+              dockUi.maximizedGroupId=''
+              persistDockUi()
+            }else if(isActive&&choices.length===1){
+              dockUi.maximizedGroupId=remaining[0].groupId
+              persistDockUi()
+            }
+            apply(closeWorkspacePanel(layout,item.instance))
+            return
+          }
+          if(choices.length===1&&(cellArea==='right'||cellArea==='bottom')){
+            stashAndCollapseActiveTabArea(cellArea)
+            return
+          }
+          if(choices.length===1&&dockUi.maximizedGroupId===groupId){
+            dockUi.maximizedGroupId=''
+            persistDockUi()
+          }
+          apply(closeWorkspacePanel(layout,item.instance))
+        })
+        chip.append(closeTabBtn)
+      }
       mount.tabsStrip.append(chip)
     }
 
@@ -909,9 +1331,13 @@ export function createWorkspaceDock({
         ev.stopPropagation()
         openAddPopoverGroupId=openAddPopoverGroupId===groupId?'':groupId
         render()
+        if(openAddPopoverGroupId===groupId)mount.addPopover.querySelector('button')?.focus({preventScroll:true})
+        else mount.tabsStrip.querySelector('[data-add-dock-tab]')?.focus({preventScroll:true})
       },
       openAddPopoverGroupId===groupId?'is-active':'',
     )
+    addTabBtn.setAttribute('aria-expanded',String(openAddPopoverGroupId===groupId))
+    addTabBtn.dataset.addDockTab='1'
     mount.tabsStrip.append(addTabBtn)
 
     // 2. Add-plugin popover
@@ -995,12 +1421,20 @@ export function createWorkspaceDock({
         if(next)apply(next)
       }))
     }
-    if(onHome||(geom?.panes?.length||0)>1||choices.length>1){
+    const activeTabObj=layout.tabs.find(t=>t.id===layout.active)
+    const primaryMainGroup=mainGroupsOfTab(activeTabObj?.main)[0]||null
+    if(primaryMainGroup&&(cellArea!=='main'||groupId!==primaryMainGroup.id)){
       mount.actionsBar.append(iconBtn('moveTab',shellText('dock.moveTabTip'),()=>{
         openAddPopoverGroupId=''
         dockUi.maximizedGroupId=''
         persistDockUi()
-        apply(moveWorkspacePanel(layout,panel.instance,'tab'))
+        const next=moveWorkspacePanelToDropZone(layout,panel.instance,{
+          kind:'group',
+          groupId:primaryMainGroup.id,
+          area:'main',
+          tabId:layout.active,
+        })
+        if(next)apply(next)
       }))
     }
     mount.actionsBar.append(iconBtn(
@@ -1240,7 +1674,33 @@ export function createWorkspaceDock({
           get:()=>getPresetSnapshot(),
           apply:preset=>applyPresetSnapshot(preset),
         },
+        placementBridge:{
+          list:()=>buildPlacementCatalog(),
+          update:(packageKey,patch)=>{
+            updatePluginPlacementOverride(packageKey,patch)
+            return buildPlacementCatalog()
+          },
+          reset:()=>{
+            resetAllPluginPlacements()
+            return buildPlacementCatalog()
+          },
+          popOut:(packageKey,targetArea)=>{
+            const hit=buildPlacementCatalog().find(item=>item.packageKey===packageKey||item.packageId===packageKey)
+            if(!hit?.panelId)return false
+            openPanelInActiveTab({packageId:hit.packageId,panelId:hit.panelId},targetArea==='bottom'?'bottom':'right')
+            return true
+          },
+        },
         hostSurface:'dock-pane',
+        resumeInstance:mount.activeInstance,
+        presented:!mount.node.hidden,
+        onLeftPanel:binding=>{
+          if(mount.runtimeOpening!==reqId)return
+          mount.leftPanel=binding&&{...binding,key:'dock:'+key(entry)}
+          if(primaryInstance===mount.activeInstance)
+            emitHomeState({...lastHomeState,leftPanel:mount.leftPanel})
+          else binding?.send(null)
+        },
       })
       mount.runtimeBox.replaceChildren(mount.runtimeController.frame)
     }).catch(()=>{
@@ -1370,19 +1830,62 @@ export function createWorkspaceDock({
     onHomeGeometryChange?.(nextState)
   }
 
+  function discard(instance,item){
+    clearTimeout(item.parkTimer)
+    item.disposeRuntime()
+    item.controller.dispose()
+    item.node.remove()
+    panels.delete(instance)
+  }
+
+  // Never detach a parked iframe. Removing it from the document destroys its context.
+  function parkInactive(shown){
+    const live=new Set(layout.tabs.flatMap(tabPanels).map(p=>p.instance))
+    let warm=false
+    for(const [instance,item] of panels){
+      if(shown.has(instance)){
+        clearTimeout(item.parkTimer)
+        item.parkTimer=null
+        item.node.hidden=false
+        item.runtimeController?.setPresented(true)
+        continue
+      }
+      const entry=item.activeEntry
+      if(!live.has(instance)||!entry||!item.runtimeController||
+        signed.get(key(entry))?.lease?.activation!==entry.lease?.activation||!signed.has(key(entry))){
+        discard(instance,item)
+        continue
+      }
+      const busy=item.runtimeController.isBusy()
+      const idleMs=Math.max(0,Number(getIdleReleaseMs?.())||0)
+      if(!busy&&(warm||idleMs<=0)){discard(instance,item);continue}
+      warm ||= !busy
+      item.node.hidden=true
+      item.runtimeController.setPresented(false)
+      if(!item.parkTimer){
+        const waitMs=Math.max(1000,idleMs||20000)
+        item.parkTimer=setTimeout(function release(){
+          if(panels.get(instance)!==item||!item.node.hidden)return
+          if(item.runtimeController?.isBusy())item.parkTimer=setTimeout(release,waitMs)
+          else discard(instance,item)
+        },waitMs)
+      }
+    }
+  }
+
   function render(){
     if(!visible){
+      primaryInstance=null
+      onComposerChanged(composerView,false)
       cancelActivePointerDrag()
       tabsSlot.replaceChildren()
-      frame.remove()
-      for(const item of panels.values()){
-        item.disposeRuntime?.()
-        item.controller.dispose()
-      }
-      panels.clear()
+      parkInactive(new Set())
+      frame.hidden=true
+      homeTabBar.hidden=true
+      for(const n of emptyLaunchers.values())n.remove()
+      for(const n of splitterNodes.values())n.remove()
       emptyLaunchers.clear()
       splitterNodes.clear()
-      frame.replaceChildren()
       syncRailActiveStates(null)
       emitHomeState({
         visible:false,
@@ -1392,6 +1895,7 @@ export function createWorkspaceDock({
         rightOpen:false,
         bottomOpen:false,
         hasMaximizedPane:false,
+        hasHomeTabBar:false,
         hasDockPanes:false,
         conversationRect:null,
       })
@@ -1404,6 +1908,7 @@ export function createWorkspaceDock({
       effectiveDockUiForActiveTab(),
     )
     latestGeom=geom
+    onComposerChanged(composerView,Boolean(geom.onHomeTab&&geom.conversationRect))
     renderTabs(geom)
     syncRailActiveStates(geom)
 
@@ -1411,13 +1916,9 @@ export function createWorkspaceDock({
     const emptyCells=geom.panes.filter(cell=>cell.kind==='empty')
 
     const shownInstances=new Set(groupCells.map(({active})=>active.instance))
-    for(const [instance,item] of panels){
-      if(shownInstances.has(instance))continue
-      item.disposeRuntime?.()
-      item.controller.dispose()
-      item.node.remove()
-      panels.delete(instance)
-    }
+    parkInactive(shownInstances)
+    const hasHomeTabBar=renderHomeTabBar(geom)
+    frame.hidden=!(geom.panes.length||hasHomeTabBar)
 
     const shownEmptyIds=new Set(emptyCells.map(c=>c.id))
     for(const [id,node] of emptyLaunchers){
@@ -1433,7 +1934,10 @@ export function createWorkspaceDock({
       splitterNodes.delete(id)
     }
 
+    // Auxiliary frames never own the main page button, even on focus.
+    primaryInstance=geom.onHomeTab?null:groupCells.find(cell=>cell.area==='main')?.active.instance
     emitHomeState({
+      leftPanel:panels.get(primaryInstance)?.leftPanel,
       visible:true,
       onHomeTab:geom.onHomeTab,
       activePrimaryPackageId:geom.activePrimaryPackageId,
@@ -1441,15 +1945,14 @@ export function createWorkspaceDock({
       rightOpen:geom.rightOpen,
       bottomOpen:geom.bottomOpen,
       hasMaximizedPane:Boolean(geom.maximizedGroupId),
+      hasHomeTabBar,
       hasDockPanes:geom.panes.length>0,
       conversationRect:geom.conversationRect,
     })
 
-    if(!geom.panes.length){
-      frame.remove()
-      return
-    }
+    if(!(geom.panes.length||hasHomeTabBar))return
     if(!frame.isConnected)area.append(frame)
+    if(!geom.panes.length)return
 
     for(const cell of groupCells){
       const {active:panel,area:cellArea,x,y,width,height}=cell
@@ -1509,14 +2012,14 @@ export function createWorkspaceDock({
   })
 
   function registerProjection(result){
-    hasMarket=result.some(panel=>panel.packageId==='shiqi.marketplace')
+    hasMarket=result.some(panel=>panel.surface==='market'&&panel.dockable===false)
     const grouped=new Map()
     for(const panel of result){
-      if(panel.kind==='action'||panel.kind==='composer'||panel.packageId==='shiqi.marketplace')continue
+      if(panel.kind==='action'||panel.kind==='composer'||panel.dockable===false)continue
       if(!grouped.has(panel.packageId))grouped.set(panel.packageId,[])
       grouped.get(panel.packageId).push(panel)
     }
-    const available=new Map(),nextSettings=new Map(),packages=new Set()
+    const available=new Map(),nextSettings=new Map(),nextSubTabs=new Map(),packages=new Set()
     for(const packageId of registered)if(!grouped.has(packageId))registry.unregister(packageId)
     for(const [packageId,entries] of grouped){
       try{
@@ -1528,73 +2031,459 @@ export function createWorkspaceDock({
         packages.add(packageId)
         for(const panel of entries){
           if(panel.kind==='settings')nextSettings.set(panel.panelId,panel)
-          else available.set(key(panel),panel)
+          else if(panel.kind==='conversation-tab')nextSubTabs.set(key(panel),panel)
+          else if(panel.dockable??(!panel.kind||panel.kind==='panel'))available.set(key(panel),panel)
         }
       }catch{registry.unregister(packageId)}
     }
     registered=packages
     signed=available
+    subTabs=nextSubTabs
     const changed=JSON.stringify([...settings.values()])!==JSON.stringify([...nextSettings.values()])
     settings=nextSettings
     composerView=result.find(row=>row.kind==='composer')
     onMarketChanged?.(hasMarket)
     if(changed)onSettingsChanged()
     onActionsChanged(result.filter(row=>row.kind==='action'))
-    onComposerChanged(composerView)
+    onPlacementsChanged?.(buildPlacementCatalog())
+  }
+
+  const DOCK_ID_RE=/^[a-z0-9][a-z0-9._-]{0,127}$/
+  const isDockId=v=>typeof v==='string'&&DOCK_ID_RE.test(v)
+
+  function serializeHomeNodeForPreset(node){
+    if(!node||typeof node!=='object')return null
+    if(node.kind==='split'){
+      return {
+        kind:'split',
+        axis:node.axis==='vertical'?'vertical':'horizontal',
+        ratio:clamp(Number.isFinite(node.ratio)?node.ratio:0.5,0.15,0.85),
+        first:serializeHomeNodeForPreset(node.first),
+        second:serializeHomeNodeForPreset(node.second),
+      }
+    }
+    if(node.kind==='group'){
+      return {
+        kind:'group',
+        id:node.id,
+        active:node.active,
+        panels:(node.panels||[]).map(p=>{
+          if(p.instance===conversationTab){
+            return {instance:conversationTab,packageId:'desktop.builtin.conversation',panelId:conversationTab}
+          }
+          const entry=signed.get(key(p))
+          return {
+            instance:p.instance,
+            packageId:p.packageId,
+            rawPackageId:entry?.rawPackageId??p.packageId,
+            panelId:p.panelId,
+            title:entry?.title??p.panelId,
+          }
+        }),
+      }
+    }
+    return null
+  }
+
+  function serializeHomeTabForPreset(tab){
+    if(!tab)return null
+    const out={
+      id:conversationTab,
+      main:serializeHomeNodeForPreset(tab.main),
+    }
+    if(tab.right?.panels?.length)out.right=serializeHomeNodeForPreset(tab.right)
+    if(tab.bottom?.panels?.length)out.bottom=serializeHomeNodeForPreset(tab.bottom)
+    return out
+  }
+
+  function resolvePresetPanelSpec(spec){
+    if(!spec||typeof spec!=='object')return null
+    if(spec.instance===conversationTab||spec.packageId==='desktop.builtin.conversation'){
+      return {isConversation:true,packageId:'desktop.builtin.conversation',panelId:conversationTab}
+    }
+    const rawPkg=typeof spec.rawPackageId==='string'&&spec.rawPackageId.trim()?spec.rawPackageId.trim():''
+    const pkg=typeof spec.packageId==='string'&&spec.packageId.trim()?spec.packageId.trim():rawPkg
+    const pnl=typeof spec.panelId==='string'&&spec.panelId.trim()?spec.panelId.trim():''
+    if(pkg&&pnl&&signed.has(key({packageId:pkg,panelId:pnl}))){
+      const exact=signed.get(key({packageId:pkg,panelId:pnl}))
+      if(exact?.dockable!==false)return {packageId:exact.packageId,panelId:exact.panelId}
+    }
+    const targetRaw=rawPkg||pkg
+    if(targetRaw&&signed.size>0){
+      const candidates=[...signed.values()].filter(p=>
+        p.dockable!==false&&(p.rawPackageId===targetRaw||p.packageId===targetRaw),
+      )
+      const matched=(pnl&&candidates.find(p=>p.panelId===pnl))||candidates[0]
+      if(matched)return {packageId:matched.packageId,panelId:matched.panelId}
+      return {skipped:targetRaw}
+    }
+    if(signed.size===0&&isDockId(pkg)&&isDockId(pnl)){
+      return {packageId:pkg,panelId:pnl}
+    }
+    return targetRaw?{skipped:targetRaw}:null
+  }
+
+  function buildResolvedHomeTab(inputHome,reservedGroupIds,reservedInstances){
+    const placedKeys=new Set()
+    const skippedSet=new Set()
+    let hasConv=false
+
+    const allocGroupId=preferred=>{
+      const base=isDockId(preferred)&&!reservedGroupIds.has(preferred)?preferred:'home-grp-'+crypto.randomUUID().slice(0,8)
+      let candidate=base
+      while(reservedGroupIds.has(candidate)){
+        candidate='home-grp-'+crypto.randomUUID().slice(0,8)
+      }
+      reservedGroupIds.add(candidate)
+      return candidate
+    }
+
+    const allocInstance=preferred=>{
+      let candidate=isDockId(preferred)&&preferred!==conversationTab&&!reservedInstances.has(preferred)
+        ?preferred
+        :crypto.randomUUID()
+      while(reservedInstances.has(candidate)||candidate===conversationTab){
+        candidate=crypto.randomUUID()
+      }
+      reservedInstances.add(candidate)
+      return candidate
+    }
+
+    const resolvePanelsList=(specs=[])=>{
+      const out=[]
+      for(const spec of Array.isArray(specs)?specs:[]){
+        const res=resolvePresetPanelSpec(spec)
+        if(!res)continue
+        if(res.skipped){
+          skippedSet.add(res.skipped)
+          continue
+        }
+        if(res.isConversation){
+          if(hasConv)continue
+          hasConv=true
+          reservedInstances.add(conversationTab)
+          out.push({
+            instance:conversationTab,
+            packageId:'desktop.builtin.conversation',
+            panelId:conversationTab,
+          })
+          continue
+        }
+        const pk=key(res)
+        if(placedKeys.has(pk))continue
+        placedKeys.add(pk)
+        out.push({
+          instance:allocInstance(spec.instance),
+          packageId:res.packageId,
+          panelId:res.panelId,
+        })
+      }
+      return out
+    }
+
+    const resolveGroupNode=(groupNode,fallbackId)=>{
+      if(!groupNode||typeof groupNode!=='object')return null
+      const panels=resolvePanelsList(groupNode.panels)
+      if(!panels.length)return null
+      const id=allocGroupId(groupNode.id||fallbackId)
+      const activeHit=panels.find(p=>p.instance===groupNode.active)
+        ||panels.find(p=>groupNode.activePanelId&&p.panelId===groupNode.activePanelId)
+        ||panels[0]
+      return {
+        kind:'group',
+        id,
+        active:activeHit.instance,
+        panels,
+      }
+    }
+
+    const resolveMainTree=node=>{
+      if(!node||typeof node!=='object')return null
+      if(node.kind==='split'){
+        const first=resolveMainTree(node.first)
+        const second=resolveMainTree(node.second)
+        if(first&&second){
+          return {
+            kind:'split',
+            axis:node.axis==='vertical'?'vertical':'horizontal',
+            ratio:clamp(Number.isFinite(node.ratio)?node.ratio:0.5,0.15,0.85),
+            first,
+            second,
+          }
+        }
+        return first||second
+      }
+      if(node.kind==='group'){
+        return resolveGroupNode(node,'conversation-main')
+      }
+      return null
+    }
+
+    let main=null
+    let right=null
+    let bottom=null
+
+    if(inputHome&&typeof inputHome==='object'){
+      if(inputHome.main){
+        main=resolveMainTree(inputHome.main)
+      }else if(Array.isArray(inputHome.mainExtraPanels)){
+        const extra=resolvePanelsList(inputHome.mainExtraPanels)
+        hasConv=true
+        reservedInstances.add(conversationTab)
+        const convGroup={
+          kind:'group',
+          id:allocGroupId('conversation-main'),
+          active:conversationTab,
+          panels:[{instance:conversationTab,packageId:'desktop.builtin.conversation',panelId:conversationTab}],
+        }
+        if(extra.length){
+          const extraGroup={
+            kind:'group',
+            id:allocGroupId('home-main-split'),
+            active:extra[0].instance,
+            panels:extra,
+          }
+          main={
+            kind:'split',
+            axis:inputHome.mainSplitAxis==='vertical'?'vertical':'horizontal',
+            ratio:clamp(Number.isFinite(inputHome.mainSplitRatio)?inputHome.mainSplitRatio:0.52,0.15,0.85),
+            first:convGroup,
+            second:extraGroup,
+          }
+        }else{
+          main=convGroup
+        }
+      }
+      if(inputHome.right){
+        right=resolveGroupNode(inputHome.right,'home-right')
+      }else if(Array.isArray(inputHome.rightPanels)){
+        right=resolveGroupNode({id:'home-right',panels:inputHome.rightPanels,activePanelId:inputHome.rightActivePanelId},'home-right')
+      }
+      if(inputHome.bottom){
+        bottom=resolveGroupNode(inputHome.bottom,'home-bottom')
+      }else if(Array.isArray(inputHome.bottomPanels)){
+        bottom=resolveGroupNode({id:'home-bottom',panels:inputHome.bottomPanels,activePanelId:inputHome.bottomActivePanelId},'home-bottom')
+      }
+    }
+
+    if(!main){
+      hasConv=true
+      reservedInstances.add(conversationTab)
+      main={
+        kind:'group',
+        id:allocGroupId('conversation-main'),
+        active:conversationTab,
+        panels:[{instance:conversationTab,packageId:'desktop.builtin.conversation',panelId:conversationTab}],
+      }
+    }else if(!hasConv){
+      reservedInstances.add(conversationTab)
+      let lead=main
+      while(lead.kind==='split')lead=lead.first
+      lead.panels.unshift({instance:conversationTab,packageId:'desktop.builtin.conversation',panelId:conversationTab})
+      if(!lead.active)lead.active=conversationTab
+    }
+
+    const homeTab={
+      id:conversationTab,
+      main,
+      ...(right?{right}:{}),
+      ...(bottom?{bottom}:{}),
+    }
+    return {homeTab,placedKeys,skippedPackages:[...skippedSet]}
+  }
+
+  function applyPluginPlacementsSnapshot(payload={}){
+    if(!payload||typeof payload!=='object')return buildPlacementCatalog()
+    if(payload.resetPlacements===true||payload.reset===true){
+      resetAllPluginPlacements()
+    }
+    const rawPlacements=payload.placements
+    if(rawPlacements&&typeof rawPlacements==='object'){
+      const catalog=buildPlacementCatalog()
+      const resolveKey=rawKey=>{
+        const clean=String(rawKey||'').trim()
+        if(!clean)return ''
+        const hit=catalog.find(it=>it.packageKey===clean||it.rawPackageId===clean||it.packageId===clean)
+        return hit?hit.packageKey:clean
+      }
+      if(Array.isArray(rawPlacements)){
+        for(const entry of rawPlacements){
+          if(!entry||typeof entry!=='object')continue
+          const targetKey=resolveKey(entry.packageKey||entry.rawPackageId||entry.packageId)
+          if(targetKey)updatePluginPlacementOverride(targetKey,entry)
+        }
+      }else{
+        for(const [k,patch] of Object.entries(rawPlacements)){
+          const targetKey=resolveKey(k)
+          if(targetKey&&patch&&typeof patch==='object')updatePluginPlacementOverride(targetKey,patch)
+        }
+      }
+    }
+    return buildPlacementCatalog()
   }
 
   function getPresetSnapshot(){
+    const rawHome=layout.tabs.find(t=>t.id===conversationTab)||null
+    const homeSlice=tabUi(conversationTab)
+    const catalog=buildPlacementCatalog()
     return {
+      homeOnlySupported:true,
+      homeTab:serializeHomeTabForPreset(rawHome),
       layout:JSON.parse(JSON.stringify(layout)),
       ui:{
-        rightRatio:dockUi.rightRatio,
-        bottomRatio:dockUi.bottomRatio,
-        maximizedGroupId:dockUi.maximizedGroupId,
+        rightRatio:homeSlice.rightRatio,
+        bottomRatio:homeSlice.bottomRatio,
+        maximizedGroupId:homeSlice.maximizedGroupId,
       },
-      availablePanels:workbenchPanelCandidates(layout.active).map(p=>({
+      placements:catalog.map(item=>({
+        packageKey:item.packageKey,
+        rawPackageId:item.rawPackageId,
+        packageId:item.packageId,
+        panelId:item.panelId,
+        title:item.title,
+        packageTitle:item.packageTitle,
+        version:item.version,
+        hasPanel:item.hasPanel,
+        hasConversationTab:item.hasConversationTab,
+        hasConversationSettings:item.hasConversationSettings,
+        convMode:item.convMode,
+        showInDock:item.showInDock,
+        order:item.order,
+        isCustomized:item.isCustomized,
+      })),
+      availablePanels:[...signed.values()].filter(p=>p.dockable!==false).map(p=>({
         packageId:p.packageId,
         rawPackageId:p.rawPackageId??p.packageId,
         panelId:p.panelId,
         contributionId:p.contributionId??null,
         title:p.title,
         version:p.version,
+        railTitle:p.railTitle??null,
       })),
     }
   }
 
   function applyPresetSnapshot(preset){
     if(!preset||typeof preset!=='object')throw Error('invalid dock preset payload')
-    if(preset.ui&&typeof preset.ui==='object'){
-      if(Number.isFinite(preset.ui.rightRatio)){
-        dockUi.rightRatio=clamp(preset.ui.rightRatio,0.18,0.72)
-      }
-      if(Number.isFinite(preset.ui.bottomRatio)){
-        dockUi.bottomRatio=clamp(preset.ui.bottomRatio,0.18,0.68)
-      }
-      if(typeof preset.ui.maximizedGroupId==='string'){
-        dockUi.maximizedGroupId=preset.ui.maximizedGroupId.slice(0,128)
+    if(preset.resetPlacements===true||preset.placements!==undefined){
+      applyPluginPlacementsSnapshot(preset)
+    }
+    const isHomeScoped=preset.homeOnly===true||preset.homeTab!==undefined
+    const applyUiSlice=slice=>{
+      if(preset.ui&&typeof preset.ui==='object'){
+        if(Number.isFinite(preset.ui.rightRatio)){
+          slice.rightRatio=clamp(preset.ui.rightRatio,0.18,0.72)
+        }
+        if(Number.isFinite(preset.ui.bottomRatio)){
+          slice.bottomRatio=clamp(preset.ui.bottomRatio,0.18,0.68)
+        }
+        if(typeof preset.ui.maximizedGroupId==='string'){
+          slice.maximizedGroupId=preset.ui.maximizedGroupId.slice(0,128)
+        }else{
+          slice.maximizedGroupId=''
+        }
+      }else{
+        slice.maximizedGroupId=''
       }
     }
-    clearTransientEmptySlots()
-    persistDockUi()
-    if(preset.layout!==undefined){
+    if(isHomeScoped){
+      applyUiSlice(tabUi(conversationTab))
+      if(dockUi.emptyTabId===conversationTab)clearTransientEmptySlots()
+    }else{
+      if(preset.uiByTab&&typeof preset.uiByTab==='object'){
+        for(const [id,rawSlice] of Object.entries(preset.uiByTab).slice(0,16)){
+          if(id&&rawSlice&&typeof rawSlice==='object')dockUi.uiByTab[id]=sanitizeTabUiSlice(rawSlice)
+        }
+      }
+      applyUiSlice(tabUi(conversationTab))
+      clearTransientEmptySlots()
+    }
+
+    let skippedPackages=[]
+    if(isHomeScoped){
+      dockUi.stashed={right:{items:[],activeKey:''},bottom:{items:[],activeKey:''}}
+      if(dockUi.stashedByTab)delete dockUi.stashedByTab[conversationTab]
+      persistDockUi()
+
+      const sourceHome=preset.homeTab??preset.layout?.tabs?.find?.(t=>t?.id===conversationTab)??null
+      const reservedGroupIds=new Set()
+      const reservedInstances=new Set()
+      const collectGroupIds=node=>{
+        if(!node)return
+        if(node.kind==='split'){collectGroupIds(node.first);collectGroupIds(node.second);return}
+        if(node.kind==='group'){
+          reservedGroupIds.add(node.id)
+          for(const p of node.panels||[])reservedInstances.add(p.instance)
+        }
+      }
+      for(const t of layout.tabs){
+        if(t.id===conversationTab)continue
+        collectGroupIds(t.main)
+        if(t.right)collectGroupIds(t.right)
+        if(t.bottom)collectGroupIds(t.bottom)
+      }
+
+      const resolved=buildResolvedHomeTab(sourceHome,reservedGroupIds,reservedInstances)
+      skippedPackages=resolved.skippedPackages
+
+      // Evict only panels now docked onto Home from non-Home tabs to satisfy global panelKey uniqueness,
+      // leaving all unrelated non-Home pages/tabs 100% untouched.
+      let staged=layout
+      for(const t of staged.tabs){
+        if(t.id===conversationTab)continue
+        for(const p of tabPanels(t)){
+          if(resolved.placedKeys.has(key(p))){
+            staged=closeWorkspacePanel(staged,p.instance)||staged
+          }
+        }
+      }
+      const nextTabs=staged.tabs.some(t=>t.id===conversationTab)
+        ?staged.tabs.map(t=>t.id===conversationTab?resolved.homeTab:t)
+        :[resolved.homeTab,...staged.tabs]
+      const focusHome=preset.focusHome!==false
+      const targetActive=focusHome||!nextTabs.some(t=>t.id===staged.active)?conversationTab:staged.active
+      const recovered=recoverWorkspaceDock({
+        version:1,
+        active:targetActive,
+        tabs:nextTabs,
+      })
+      apply(recovered)
+      if(focusHome)moveHome()
+    }else if(preset.layout!==undefined){
+      persistDockUi()
       const recovered=recoverWorkspaceDock(preset.layout)
       apply(recovered)
     }else{
+      persistDockUi()
       render()
     }
-    return getPresetSnapshot()
+    return {...getPresetSnapshot(),skippedPackages}
   }
 
-  function selectHome(){
-    dockUi.maximizedGroupId=''
-    clearTransientEmptySlots()
-    persistDockUi()
-    if(layout.active!==conversationTab){
-      apply(selectWorkspaceTab(layout,conversationTab)||layout)
-    }else{
-      render()
+  function selectHome({fromOverlay=false}={}){
+    openAddPopoverGroupId=''
+    if(fromOverlay||layout.active!==conversationTab){
+      if(dockUi.emptyTabId&&dockUi.emptyTabId!==conversationTab){
+        clearTransientEmptySlots()
+      }
+      if(layout.active!==conversationTab){
+        apply(selectWorkspaceTab(layout,conversationTab)||layout)
+      }else{
+        render()
+      }
+      return
     }
+    // Already viewing Home and clicked Home rail button again:
+    // focus Home's conversation tab WITHOUT collapsing maximized multi-tab layout or resetting split ratios.
+    const convLoc=findWorkspacePanelLocation(layout,conversationTab)
+    const homeSlice=tabUi(conversationTab)
+    if(convLoc&&homeSlice.maximizedGroupId&&homeSlice.maximizedGroupId!==convLoc.groupId){
+      homeSlice.maximizedGroupId=convLoc.groupId
+      persistDockUi()
+    }
+    const next=selectWorkspacePanel(layout,conversationTab)
+    if(next)apply(next)
+    else render()
   }
 
   async function refresh(){
@@ -1610,6 +2499,10 @@ export function createWorkspaceDock({
     createRail()
     render()
   }
+  subscribePluginPlacements(()=>{
+    render()
+    onPlacementsChanged?.(buildPlacementCatalog())
+  })
   bridge.onDockChanged(()=>{void refresh()})
   void refresh()
   return {
@@ -1619,6 +2512,25 @@ export function createWorkspaceDock({
     getHomeState:()=>lastHomeState,
     getPresetSnapshot,
     applyPresetSnapshot,
+    applyPluginPlacementsSnapshot,
+    getPlacementCatalog:()=>buildPlacementCatalog(),
+    resolvePlacementTarget(packageKey){
+      return buildPlacementCatalog().find(item=>item.packageKey===packageKey||item.packageId===packageKey)||null
+    },
+    updatePlacement(packageKey,patch){
+      updatePluginPlacementOverride(packageKey,patch)
+      return buildPlacementCatalog()
+    },
+    resetPlacements(){
+      resetAllPluginPlacements()
+      return buildPlacementCatalog()
+    },
+    popOutToDock(packageKey,targetArea='right'){
+      const hit=buildPlacementCatalog().find(item=>item.packageKey===packageKey||item.packageId===packageKey)
+      if(!hit?.panelId)return false
+      openPanelInActiveTab({packageId:hit.packageId,panelId:hit.panelId},targetArea==='bottom'?'bottom':'right')
+      return true
+    },
     settings(){return registry.registeredSettings(profileScope).map(({key:k})=>settings.get(k))},
     open(packageId,panelId){
       const panel=signed.get(key({packageId,panelId}))

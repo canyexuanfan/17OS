@@ -40,11 +40,25 @@ export function resolveCatalogUrls(source){
   return list
 }
 
+export function resolveDirectoryUrls(source){
+  const list=[]
+  if(Array.isArray(source?.directoryUrls)){
+    for(const item of source.directoryUrls){
+      if(typeof item==='string'&&item.trim()&&!list.includes(item.trim()))list.push(item.trim())
+    }
+  }
+  if(typeof source?.directoryUrl==='string'&&source.directoryUrl.trim()&&!list.includes(source.directoryUrl.trim())){
+    list.push(source.directoryUrl.trim())
+  }
+  return list
+}
+
 export function sourceApprovedHosts(source=null){
   const hosts=new Set(DEFAULT_APPROVED_HOSTS)
   if(!source||typeof source!=='object')return hosts
   const candidates=[
     ...resolveCatalogUrls(source),
+    ...resolveDirectoryUrls(source),
     ...(Array.isArray(source.packageBaseUrls)?source.packageBaseUrls:[]),
     ...(Array.isArray(source.approvedOrigins)?source.approvedOrigins:[]),
   ]

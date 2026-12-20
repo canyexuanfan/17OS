@@ -42,12 +42,35 @@ function mainDepth(node) {
   return node.kind === 'group' ? 0 : 1 + Math.max(mainDepth(node.first), mainDepth(node.second));
 }
 
-function tabPanels(tab) {
+export function tabPanels(tab) {
   return [
     ...mainGroups(tab.main),
     ...(tab.right ? [tab.right] : []),
     ...(tab.bottom ? [tab.bottom] : []),
   ].flatMap((group) => group.panels);
+}
+
+export function findWorkspacePanelLocation(layout, target) {
+  if (!layout || !Array.isArray(layout.tabs) || !target) return undefined;
+  const byInstance = typeof target === 'string' ? target : null;
+  const byKey = !byInstance && target.packageId && target.panelId ? panelKey(target) : null;
+  if (!byInstance && !byKey) return undefined;
+  const matches = (p) => (byInstance ? p.instance === byInstance : panelKey(p) === byKey);
+  for (const tab of layout.tabs) {
+    for (const group of mainGroups(tab.main)) {
+      const panel = group.panels.find(matches);
+      if (panel) return { tabId: tab.id, area: 'main', groupId: group.id, panel };
+    }
+    if (tab.right) {
+      const panel = tab.right.panels.find(matches);
+      if (panel) return { tabId: tab.id, area: 'right', groupId: tab.right.id, panel };
+    }
+    if (tab.bottom) {
+      const panel = tab.bottom.panels.find(matches);
+      if (panel) return { tabId: tab.id, area: 'bottom', groupId: tab.bottom.id, panel };
+    }
+  }
+  return undefined;
 }
 
 export function recoverWorkspaceDock(value) {
@@ -242,7 +265,7 @@ export function openWorkspacePanelInTabArea(
     const groups = mainGroups(destTab.main);
     const primaryNonHomeGroupId = destId !== conversationTab ? groups[0]?.id : null;
     const chosenGroup =
-      (targetGroupId && groups.find((g) => g.id === targetGroupId && !g.panels.some(isConversation))) ||
+      (targetGroupId && groups.find((g) => g.id === targetGroupId)) ||
       groups.find((g) => !g.panels.some(isConversation) && g.id !== primaryNonHomeGroupId) ||
       null;
     if (chosenGroup) {
@@ -733,12 +756,50 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
     });
   }
 
+  const allGroupTabs = [];
+  for (const cell of rawCells) {
+    if (cell.kind !== 'group') continue;
+    for (const p of cell.panels) {
+      allGroupTabs.push({
+        groupId: cell.id,
+        area: cell.area,
+        panel: p,
+        isConversation: isConversation(p),
+      });
+    }
+  }
+
   const candidateMax =
     typeof options.maximizedGroupId === 'string' && options.maximizedGroupId
-      ? rawCells.find((cell) => cell.id === options.maximizedGroupId && !(cell.kind === 'group' && isConversation(cell.active)))
+      ? rawCells.find((cell) => {
+          if (cell.id !== options.maximizedGroupId) return false;
+          if (cell.kind === 'group' && isConversation(cell.active)) {
+            return allGroupTabs.length > 1;
+          }
+          return true;
+        })
       : null;
 
   if (candidateMax) {
+    if (candidateMax.kind === 'group' && isConversation(candidateMax.active)) {
+      return {
+        active,
+        tabs,
+        onHomeTab,
+        activePrimaryPackageId,
+        isSoloSinglePane: false,
+        mainWidth,
+        mainHeight,
+        rightOpen,
+        bottomOpen,
+        maximizedGroupId: candidateMax.id,
+        maximizedTabs: allGroupTabs,
+        homeMainGroup: candidateMax,
+        conversationRect: { x: 0, y: 0, width: 100, height: 100 },
+        panes: [],
+        splitters: [],
+      };
+    }
     return {
       active,
       tabs,
@@ -750,6 +811,8 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
       rightOpen,
       bottomOpen,
       maximizedGroupId: candidateMax.id,
+      maximizedTabs: allGroupTabs,
+      homeMainGroup: null,
       conversationRect: null,
       panes: [{ ...candidateMax, x: 0, y: 0, width: 100, height: 100, maximized: true }],
       splitters: [],
@@ -775,6 +838,8 @@ export function computeHomeWorkbenchGeometry(layout, title, options = {}) {
     rightOpen,
     bottomOpen,
     maximizedGroupId: null,
+    maximizedTabs: [],
+    homeMainGroup: onHomeTab && convCell ? convCell : null,
     conversationRect: onHomeTab && convCell ? { x: convCell.x, y: convCell.y, width: convCell.width, height: convCell.height } : null,
     panes,
     splitters: panes.length ? splitters : [],

@@ -1,7 +1,10 @@
-import {app,BrowserWindow,clipboard,dialog,ipcMain,protocol,session} from 'electron'
+import * as electronModule from 'electron'
+const {app,BrowserWindow,clipboard,dialog,ipcMain,protocol,session}=electronModule
+import {storageLayout} from './storage-layout.mjs'
+import {prepareInitialDock} from './initial-dock.mjs'
 import {spawn} from 'node:child_process'
 import {createHash,randomUUID} from 'node:crypto'
-import {cp,lstat,mkdir,open,readdir,readFile,realpath,rename,statfs,unlink,writeFile} from 'node:fs/promises'
+import {cp,lstat,mkdir,open,readFile,realpath,rename,statfs,unlink,writeFile} from 'node:fs/promises'
 import {basename,dirname,isAbsolute,join,relative,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {ControlStore} from './control-store.mjs'
@@ -9,10 +12,16 @@ import {NativeControlStore} from './native-control-store.mjs'
 import {CommunityArchives} from './community-archives.mjs'
 import {lazyOfficialPluginSources} from './official-plugin-sources.mjs'
 import {MarketSearch} from './market-search.mjs'
-import {HOST_TARGETS,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,openHostReleaseInstaller,verifyHostRelease} from './host-updates.mjs'
+import {HOST_TARGETS,admitHostUpdatePolicy,checkHostRelease,fetchHostReleaseManifest,openHostReleaseInstaller,resolveHostInstallerUrls,verifyHostRelease} from './host-updates.mjs'
 import {platformInfo} from './platform-info.mjs'
 import {pluginInterface} from './plugin-interface.mjs'
-import {PluginRuntime} from './plugin-runtime.mjs'
+import {PluginRuntime,confirmToolDelegation} from './plugin-runtime.mjs'
+import {
+  WEBVIEW_PROVIDER_CAPABILITY,
+  WEBVIEW_PROVIDER_METHODS,
+  WEBVIEW_PROVIDER_PACKAGE,
+  WebviewSurfaceManager,
+} from './webview-surfaces.mjs'
 import {compareVersions} from '../plugins/sdk/semver.mjs'
 import {admitCommunityCatalog,admitCommunitySkinCatalog} from '../plugins/marketplace/community-feed.mjs'
 import {directoryPageRequest} from '../plugins/marketplace/paged-directory.mjs'
@@ -38,9 +47,6 @@ const installProgramRoot=!app.isPackaged?null
   :process.platform==='darwin'?dirname(dirname(dirname(process.execPath)))
   :dirname(process.execPath)
 const defaultDataBase=join(userRoot,'17OS')
-const storagePointerFile=join(defaultDataBase,'storage-root.txt')
-const storagePrevPointerFile=join(defaultDataBase,'storage-prev-root.txt')
-
 function overlapsInstallRoot(candidate){
   if(!installProgramRoot)return false
   const a=normPath(candidate),b=normPath(installProgramRoot)
@@ -50,65 +56,16 @@ function overlapsInstallRoot(candidate){
     (!!relB&&!isAbsolute(relB)&&!relB.startsWith('..'+sep)&&relB!=='..')
 }
 
-async function copyStorageSubtree(srcDir,dstDir){
-  const entries=await readdir(srcDir,{withFileTypes:true}).catch(()=>null)
-  if(!entries)return
-  await mkdir(dstDir,{recursive:true})
-  const skipNames=new Set(['session','lockfile','control.lock','SingletonLock','SingletonCookie','SingletonSocket'])
-  for(const item of entries){
-    if(skipNames.has(item.name)||item.name.endsWith('.tmp')||item.name.endsWith('.part')||item.isSymbolicLink())continue
-    const src=join(srcDir,item.name),dst=join(dstDir,item.name)
-    if(item.isDirectory())await copyStorageSubtree(src,dst)
-    else if(item.isFile())await cp(src,dst,{force:true})
-  }
+const layout=storageLayout(defaultDataBase,overlapsInstallRoot)
+if(app.isPackaged){
+  const guard=join(defaultDataBase,'.instance')
+  await mkdir(guard,{recursive:true})
+  if(!samePath(await realpath(guard),guard))throw Error('instance directory redirected')
+  app.setPath('userData',guard)
+  if(!app.requestSingleInstanceLock())process.exit(0)
 }
-
-async function readValidDataRootPointer(filePath){
-  try{
-    const ptrStat=await lstat(filePath)
-    if(ptrStat.isFile()&&!ptrStat.isSymbolicLink()&&ptrStat.size<=1024){
-      const raw=(await readFile(filePath,'utf8')).replace(/^\uFEFF/,'').trim()
-      if(raw&&isAbsolute(raw)&&(process.platform!=='win32'||/^[A-Za-z]:\\/.test(raw))&&!overlapsInstallRoot(raw))return raw
-    }
-  }catch{}
-  return null
-}
-
-async function hasDataBaseState(baseDir){
-  const nativeSnap=join(baseDir,'plugin-control',profile,'snapshot-v1')
-  const jsSnap=join(baseDir,'desktop',profile,'plugin-control','plugin-control.json')
-  return (await lstat(nativeSnap).then(()=>true,()=>false))||(await lstat(jsSnap).then(()=>true,()=>false))
-}
-
-async function resolvePackagedDataBase(){
-  let target=defaultDataBase
-  const configured=await readValidDataRootPointer(storagePointerFile)
-  if(configured){
-    try{
-      await mkdir(configured,{recursive:true})
-      if(samePath(await realpath(configured),configured))target=configured
-    }catch{}
-  }
-  const prevConfigured=await readValidDataRootPointer(storagePrevPointerFile)
-  const candidates=[prevConfigured,defaultDataBase].filter(Boolean)
-  const hasTarget=await hasDataBaseState(target)
-  if(!hasTarget){
-    for(const srcBase of candidates){
-      if(samePath(srcBase,target))continue
-      if(await hasDataBaseState(srcBase)){
-        await copyStorageSubtree(join(srcBase,'plugin-control'),join(target,'plugin-control')).catch(()=>{})
-        await copyStorageSubtree(join(srcBase,'desktop',profile),join(target,'desktop',profile)).catch(()=>{})
-        break
-      }
-    }
-  }
-  if(prevConfigured)await unlink(storagePrevPointerFile).catch(()=>{})
-  return target
-}
-
-const activeDataBase=app.isPackaged?await resolvePackagedDataBase():join(root,'.workspace')
-const managed=app.isPackaged?join(activeDataBase,'desktop'):join(root,'.workspace','runtime')
-const local=join(managed,profile)
+const {active:activeDataBase,warning}=app.isPackaged?await layout.boot():{active:join(root,'.workspace')}
+const local=!app.isPackaged?join(activeDataBase,'runtime',profile):profile==='desktop'?join(activeDataBase,'desktop'):join(activeDataBase,'desktop-profiles',profile)
 await mkdir(local,{recursive:true})
 if(!samePath(await realpath(local),local))throw Error('profile directory redirected')
 app.setPath('userData',local)
@@ -277,7 +234,12 @@ route('os:window:titlebar',args=>args.length===2&&hexColor(args[0])&&hexColor(ar
   }
   return true
 })
-pluginRoute('os:dock:contributions',noArgs,(_,live,market)=>market.dockContributions(live))
+let initialDock
+pluginRoute('os:dock:contributions',noArgs,(_,live,market)=>{
+  const pending=initialDock
+  initialDock=undefined
+  return pending?pending.take(market,live):market.dockContributions(live)
+})
 route('os:plugin:contract',noArgs,()=>pluginInterface)
 pluginRoute('os:plugin:frontend-action',args=>args.length===1&&frontendBinding(args[0]),
   ([binding],live,market)=>market.runAuthorAction(binding,live))
@@ -325,31 +287,21 @@ route('os:storage:relocate',args=>args.length<=1&&(args[0]===undefined||args[0]=
       throw Error('请选择有效的本地磁盘路径')
     if(overlapsInstallRoot(nextBase))
       throw Error('数据存储目录不能选在程序安装目录内部，以免覆盖升级时影响数据安全')
-    if(samePath(nextBase,activeDataBase))
+    if(samePath(nextBase,activeDataBase)){
+      await layout.cancel()
       return {status:'unchanged',targetDirectory:local,targetBase:activeDataBase}
+    }
     await mkdir(nextBase,{recursive:true})
     if(!samePath(await realpath(nextBase),nextBase))
       throw Error('所选目录包含符号链接或重定向，已拒绝迁入')
     const disk=await statfs(nextBase)
     if(disk.bsize*disk.bavail<64*1024*1024)
       throw Error('目标磁盘剩余空间不足 64 MiB，请选择其他磁盘分区')
-    await copyStorageSubtree(join(activeDataBase,'plugin-control'),join(nextBase,'plugin-control'))
-    await copyStorageSubtree(local,join(nextBase,'desktop',profile))
-    await mkdir(defaultDataBase,{recursive:true})
-    const tmpPtr=storagePointerFile+'.'+process.pid+'.tmp'
-    await writeFile(tmpPtr,nextBase+'\n','utf8')
-    await rename(tmpPtr,storagePointerFile)
-    return {
-      status:'migrated',
-      targetBase:nextBase,
-      targetDirectory:join(nextBase,'desktop',profile),
-      isDefault:samePath(nextBase,defaultDataBase),
-    }
+    await layout.schedule(activeDataBase,nextBase)
+    return {status:'queued',targetBase:nextBase,isDefault:samePath(nextBase,defaultDataBase)}
   })
 route('os:app:relaunch',noArgs,()=>{
-  app.relaunch()
-  app.exit(0)
-  return true
+  return requestWindowClose(()=>app.relaunch())
 })
 route('os:about',noArgs,async()=>{
   const [state,policy]=await Promise.all([
@@ -442,15 +394,19 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     let bytes=0,completed=false,lastNetErr
     const handle=await open(partFile,'w+',0o600)
     try{
+      const installerUrls=policy.source.schema==='s17.desktop.host-source/1'
+        ?resolveHostInstallerUrls(release,fileName)
+        :[release.url]
       const stacks=chromiumFetcher?[chromiumFetcher,undefined,chromiumFetcher,undefined,chromiumFetcher,undefined]:[undefined,undefined,undefined,undefined]
       for(let attempt=0;attempt<stacks.length;attempt++){
         const remainingMs=deadline-Date.now()
         if(remainingMs<=5000)throw Error('下载更新安装包超时，请检查网络连接后重试')
         const attemptSignal=AbortSignal.timeout(Math.min(remainingMs,120000))
         const rangeHeaders=bytes>0?{range:`bytes=${bytes}-`}:undefined
+        const candidateUrl=installerUrls[attempt%installerUrls.length]||release.url
         if(attempt>0)reportHostProgress(bytes>0?'resuming':'retrying',bytes,true)
         try{
-          const response=await openHostReleaseInstaller(policy.source,release.url,attemptSignal,stacks[attempt],rangeHeaders)
+          const response=await openHostReleaseInstaller(policy.source,candidateUrl,attemptSignal,stacks[attempt],rangeHeaders)
           const contentRange=response.headers?.get?.('content-range')||''
           if(bytes>0&&response.status===206&&contentRange.startsWith(`bytes ${bytes}-`)){
             // Seamless HTTP Range resume from exact byte offset
@@ -510,10 +466,8 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     reportHostProgress('completed',release.bytes,true)
     if(!live())return {status:'staged',version:release.version}
     if(process.platform==='win32'){
-      const child=spawn(finalInstaller,[],{detached:true,stdio:'ignore',windowsHide:false})
-      child.unref()
-      setTimeout(()=>app.exit(0),180)
-      return {status:'launching',version:release.version}
+      const started=await requestWindowClose(()=>spawn(finalInstaller,[],{detached:true,stdio:'ignore',windowsHide:false}).unref())
+      return {status:started?'launching':'staged',version:release.version}
     }
     if(process.platform==='linux'){
       const {chmod}=await import('node:fs/promises')
@@ -526,10 +480,8 @@ route('os:host:install-update',noArgs,async(_,live)=>{
           await cp(finalInstaller,stageAppImage,{force:true})
           await chmod(stageAppImage,0o755)
           await rename(stageAppImage,currentAppImage)
-          const child=spawn(currentAppImage,[],{detached:true,stdio:'ignore'})
-          child.unref()
-          setTimeout(()=>app.exit(0),180)
-          return {status:'launching',version:release.version}
+          const started=await requestWindowClose(()=>spawn(currentAppImage,[],{detached:true,stdio:'ignore'}).unref())
+          return {status:started?'launching':'staged',version:release.version}
         }catch{}
       }
       shell.showItemInFolder(finalInstaller)
@@ -552,7 +504,7 @@ const marketMethods=Object.freeze({
 })
 let cachedShellMarketAssets=null
 function loadShellMarketAssets(){
-  return cachedShellMarketAssets??=Promise.all(['market-guest.mjs','styles.css'].map(file=>
+  return cachedShellMarketAssets??=Promise.all(['market-guest.mjs','styles.css','guest-tooltip.mjs','close-lifecycle.mjs'].map(file=>
     readBounded(new URL('./renderer/'+file,import.meta.url),64*1024))).catch(error=>{
       cachedShellMarketAssets=null
       throw error
@@ -560,9 +512,9 @@ function loadShellMarketAssets(){
 }
 let cachedShellPluginAssets=null
 function loadShellPluginAssets(){
-  return cachedShellPluginAssets??=Promise.all(['plugin-guest.mjs','styles.css'].map(file=>
+  return cachedShellPluginAssets??=Promise.all(['plugin-guest.mjs','styles.css','guest-tooltip.mjs','close-lifecycle.mjs'].map(file=>
     readBounded(new URL('./renderer/'+file,import.meta.url),64*1024)))
-    .then(([guestBytes,cssBytes])=>({guestBytes,cssBytes}))
+    .then(([guestBytes,cssBytes,tooltipBytes,closeBytes])=>({guestBytes,cssBytes,tooltipBytes,closeBytes}))
     .catch(error=>{
       cachedShellPluginAssets=null
       throw error
@@ -572,6 +524,7 @@ const MARKET_PROVIDER_METHODS=Object.freeze([
   'market.catalog',
   'market.directoryPage',
   'market.disable',
+  'market.downgrade',
   'market.enable',
   'market.install',
   'market.rollback',
@@ -584,7 +537,9 @@ const MARKET_PROVIDER_METHODS=Object.freeze([
 ])
 const WORKSPACE_PROVIDER_METHODS=Object.freeze([
   'workspace.applyDockLayout',
+  'workspace.applyPluginPlacements',
   'workspace.getDockLayout',
+  'workspace.getPluginPlacements',
   'workspace.openHome',
   'workspace.openPlugin',
   'workspace.openSettings',
@@ -593,6 +548,9 @@ const SETTINGS_PROVIDER_METHODS=Object.freeze([
   'settings.getPreferences',
   'settings.updatePreferences',
 ])
+
+import {guardWindowClose} from './window-close.mjs'
+let requestWindowClose
 
 const pendingShellCommands=new Map()
 let shellCmdSeq=0
@@ -676,9 +634,27 @@ function findInstalledRecord(statusSnap,packageId){
   return null
 }
 
+const webviewSurfaces=new WebviewSurfaceManager({
+  getWindow:()=>window,
+  openMarketplace,
+  electronModule,
+})
+
 const hostSystemProviders={
   async list(capability,live=()=>true){
     if(!live())return []
+    if(capability===WEBVIEW_PROVIDER_CAPABILITY){
+      return [{
+        packageId:WEBVIEW_PROVIDER_PACKAGE,
+        version,
+        publisher:'shiqi',
+        title:'十七°OS 受控网页视口协议总线',
+        contributionId:'host.webview.bus',
+        capability:WEBVIEW_PROVIDER_CAPABILITY,
+        scope:'user',
+        methods:[...WEBVIEW_PROVIDER_METHODS],
+      }]
+    }
     if(capability==='provider:market'){
       const service=await openMarketplace().catch(()=>null)
       const st=await service?.status(false).catch(()=>null)
@@ -724,14 +700,20 @@ const hostSystemProviders={
     return (
       (capability==='provider:market'&&packageId==='shiqi.marketplace')||
       (capability==='provider:workspace'&&packageId==='shiqi.host.workspace')||
-      (capability==='provider:settings'&&packageId==='shiqi.host.settings')
+      (capability==='provider:settings'&&packageId==='shiqi.host.settings')||
+      (capability===WEBVIEW_PROVIDER_CAPABILITY&&packageId===WEBVIEW_PROVIDER_PACKAGE)
     )
   },
-  async call({packageId,capability,method,params={},live=()=>true}){
+  async call({callerPackageId,packageId,capability,method,params={},live=()=>true}){
+    if(capability===WEBVIEW_PROVIDER_CAPABILITY&&packageId===WEBVIEW_PROVIDER_PACKAGE){
+      return webviewSurfaces.handleProviderCall({callerPackageId,method,params,live})
+    }
     if(capability==='provider:workspace'&&packageId==='shiqi.host.workspace'){
       if(!WORKSPACE_PROVIDER_METHODS.includes(method))throw Error('provider method not exported')
       if(method==='workspace.getDockLayout')return invokeShellCommand('dock-get',{})
       if(method==='workspace.applyDockLayout')return invokeShellCommand('dock-apply',{preset:params?.preset??params})
+      if(method==='workspace.getPluginPlacements')return invokeShellCommand('placements-get',{})
+      if(method==='workspace.applyPluginPlacements')return invokeShellCommand('placements-apply',params||{})
       if(method==='workspace.openPlugin')return invokeShellCommand('open-plugin',params||{})
       if(method==='workspace.openSettings')return invokeShellCommand('open-settings',params||{})
       if(method==='workspace.openHome')return invokeShellCommand('open-home',{})
@@ -771,10 +753,15 @@ const hostSystemProviders={
           if(!directoryPageRequest(params))throw Error('invalid market directory request')
           return service.directoryPage(params,live)
         }
-        if(method==='market.install'){
+        if(method==='market.install'||method==='market.downgrade'){
           const targetPkg=typeof params?.packageId==='string'?params.packageId.trim():''
           const sourceUrl=typeof params?.sourceUrl==='string'?params.sourceUrl.trim():''
           const kind=params?.kind==='skin'?'skin':'plugin'
+          const downgrade=method==='market.downgrade'
+          if(downgrade&&(!targetPkg||sourceUrl||!params?.version||params.upgrade!==undefined||
+            (params.scope!==undefined&&params.scope!=='official')||
+            (params.kind!==undefined&&!['skin','plugin'].includes(params.kind))))
+            throw Error('请选择官方插件或主题及要恢复的具体版本。')
           if(sourceUrl){
             const plan=await service.inspectCommunity(sourceUrl,live,kind)
             await commitMarketPlan(service,plan.id,live)
@@ -786,7 +773,7 @@ const hostSystemProviders={
             version.length>64||params?.scope==='community'))throw Error('invalid target version')
           const curStatus=await service.status(true)
           const found=findInstalledRecord(curStatus,targetPkg)
-          if(found&&(version?version===found.item.version:params?.upgrade!==true)){
+          if(!downgrade&&found&&(version?version===found.item.version:params?.upgrade!==true)){
             if(found.item.enabled!==false){
               return {ok:true,status:'already-active',packageId:targetPkg,version:found.item.version}
             }
@@ -809,6 +796,14 @@ const hostSystemProviders={
               .sort((a,b)=>compareVersions(b.version,a.version))[0]
           }
           if(!best)throw Error(`官方插件市场目录中未找到 ${targetPkg}`)
+          if(downgrade){
+            if(best.packageId!==targetPkg||best.version!==version)throw Error('请重新选择目标版本。')
+            const selected=await service.prepare('downgrade',best.id)
+            if(selected.packageId!==targetPkg||selected.after!==version)
+              throw Error('版本已变化，请刷新后重新选择。')
+            await commitMarketPlan(service,selected.id,live)
+            return {ok:true,status:selected.action,packageId:targetPkg,version:selected.after}
+          }
           if(found&&compareVersions(best.version,found.item.version)<=0){
             if(version&&version!==found.item.version)throw Error('此版本低于已安装版本，请使用回退功能')
             if(found.item.enabled===false){
@@ -860,7 +855,12 @@ const pluginRuntime=new PluginRuntime({
   dataRoot:join(activeDataBase,'plugin-data'),
   loadShellAssets:loadShellPluginAssets,
   systemProviders:hostSystemProviders,
+  confirmDelegation:confirmToolDelegation(()=>window,dialog,()=>app.getLocale()),
+  onLeaseClosed:({token})=>{
+    webviewSurfaces.releaseLease(token)
+  },
   onRevoked:payload=>{
+    if(payload?.packageId)webviewSurfaces.revokePackage(payload.packageId)
     if(window&&!window.isDestroyed())window.webContents.send('os:plugin:view-changed',payload)
   },
 })
@@ -881,11 +881,13 @@ async function serveMarketAsset(request){
   const subHeaders=type=>({'content-type':type,'cache-control':'no-store','access-control-allow-origin':'*'})
   if(pathname==='/market-view.mjs')return new Response(lease.uiFiles.entryBytes,{headers:subHeaders('text/javascript; charset=utf-8')})
   if(pathname==='/market.css')return new Response(lease.uiFiles.styleBytes,{headers:subHeaders('text/css; charset=utf-8')})
-  const [guest,css]=await loadShellMarketAssets()
+  const [guest,css,tooltip,closeBytes]=await loadShellMarketAssets()
   if(guest.length>64*1024||css.length>64*1024||marketFrame!==lease)return new Response(null,{status:404})
   if(pathname==='/shell.css'){
     return new Response(Buffer.concat([css,Buffer.from(MARKET_FRAME_RESET,'utf8')]),{headers:subHeaders('text/css; charset=utf-8')})
   }
+  if(pathname==='/close-lifecycle.mjs')return new Response(closeBytes,{headers:subHeaders('text/javascript; charset=utf-8')})
+  if(pathname==='/guest-tooltip.mjs')return new Response(tooltip,{headers:subHeaders('text/javascript; charset=utf-8')})
   if(pathname==='/market-guest.mjs')return new Response(guest,{headers:subHeaders('text/javascript; charset=utf-8')})
   if(pathname!=='/index.html')return new Response(null,{status:404})
   const html='<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'+
@@ -935,13 +937,23 @@ route('os:plugin:view-open',args=>args.length===2&&typeof args[0]==='string'&&ar
 route('os:plugin:view-close',args=>args.length===1&&typeof args[0]==='string'&&ticket.test(args[0]),
   ([token])=>pluginRuntime.closeViewLease(token))
 route('os:plugin:frame-call',args=>args.length===3&&typeof args[0]==='string'&&ticket.test(args[0])&&
-  typeof args[1]==='string'&&['check','callSelf','listProviders','callProvider'].includes(args[1]),
+  typeof args[1]==='string'&&['check','callSelf','listProviders','callProvider','viewContext'].includes(args[1]),
   ([token,action,payload],live)=>pluginRuntime.handleFrameCall(token,action,payload,live))
+route('os:plugin:webview-viewport',args=>args.length===2&&typeof args[0]==='string'&&ticket.test(args[0])&&
+  Boolean(args[1])&&typeof args[1]==='object'&&!Array.isArray(args[1]),
+  ([token,viewport])=>{
+    const meta=pluginRuntime.getViewLeaseMeta(token)
+    if(!meta){
+      webviewSurfaces.releaseLease(token)
+      return false
+    }
+    return webviewSurfaces.updateLeaseViewport(meta,viewport)
+  })
 pluginRoute('os:market:status',noArgs,(_,__,market)=>market.status(true))
 pluginRoute('os:market:catalog',noArgs,(_,live,market)=>market.catalog(live))
 pluginRoute('os:market:directory-page',args=>args.length===1&&directoryPageRequest(args[0]),
   ([request],live,market)=>market.directoryPage(request,live))
-pluginRoute('os:market:prepare',args=>args.length===2&&['install','enable','disable','rollback','uninstall'].includes(args[0])&&
+pluginRoute('os:market:prepare',args=>args.length===2&&['install','downgrade','enable','disable','rollback','uninstall'].includes(args[0])&&
   (args[1]===null||typeof args[1]==='string'&&args[1].length<=180),([action,id],_,market)=>market.prepare(action,id))
 const marketKind=value=>value===undefined||value==='plugin'||value==='skin'
 pluginRoute('os:market:community-inspect',args=>(args.length===1||args.length===2&&marketKind(args[1]))&&
@@ -975,7 +987,7 @@ function releaseView(){
   authorSearch.close('plugin service released')
 }
 
-if(!app.requestSingleInstanceLock())app.exit(0)
+if(!app.isPackaged&&!app.requestSingleInstanceLock())app.exit(0)
 else void app.whenReady().then(openWindow).catch(error=>{
   process.stderr.write(String(error)+'\n')
   app.exit(1)
@@ -1026,17 +1038,24 @@ async function openWindow(){
       })
     }catch{}
   }
+  requestWindowClose=guardWindowClose(frame,()=>generation,invokeShellCommand)
   frame.setMenu(null)
   frame.webContents.setWindowOpenHandler(()=>({action:'deny'}))
   frame.webContents.on('will-navigate',event=>event.preventDefault())
   frame.webContents.on('will-attach-webview',event=>event.preventDefault())
   frame.webContents.on('render-process-gone',()=>{
+    initialDock?.cancel()
+    initialDock=undefined
     generation++;marketFrame=null;releaseView()
+    webviewSurfaces.closeAll()
     void pluginRuntime.syncWithMarketplace().catch(()=>{})
     if(!closing&&!frame.isDestroyed())void frame.loadFile(entry)
   })
   frame.on('closed',()=>{
+    initialDock?.cancel()
+    initialDock=undefined
     generation++;closing=true;window=undefined;marketFrame=null;releaseView()
+    webviewSurfaces.closeAll()
     void Promise.allSettled([...outstanding,pluginRuntime.closeAll()]).finally(()=>app.exit(0))
   })
   const reveal=!args.includes('--hidden')
@@ -1047,7 +1066,10 @@ async function openWindow(){
     frame.once('closed',finishPaint)
   }
   try{
-    await frame.loadFile(entry)
+    const epoch=generation
+    const navigation=frame.loadFile(entry)
+    if(native)initialDock=prepareInitialDock(store,()=>!closing&&generation===epoch&&!frame.isDestroyed())
+    await navigation
     // A loaded document can still be waiting for Chromium's initial frame.
     if(firstPaint&&!frame.isDestroyed()){
       await Promise.race([firstPaint,new Promise(resolve=>{paintTimeout=setTimeout(resolve,800)})])
@@ -1061,6 +1083,7 @@ async function openWindow(){
   }
   if(frame.isDestroyed())return
   if(reveal){
+    if(warning)void dialog.showMessageBox(frame,{type:'warning',message:warning})
     if(args.includes('--show-inactive'))frame.showInactive()
     else frame.show()
   }

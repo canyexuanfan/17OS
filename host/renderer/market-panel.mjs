@@ -1,6 +1,10 @@
+import {registerCloseFrame} from './close-lifecycle.mjs'
+import {bindFrameTips} from './frame-tooltip.mjs'
+import {readPluginPrefs,writePluginPrefs} from './plugin-prefs.mjs'
 import {SHELL_SKIN_CSS_PROPS,SHELL_SKIN_DATA_ATTRS} from '../../plugins/sdk/skin-contract.mjs'
 
-const hostOperations=new Set(['appearance-refresh','appearance-select','appearance-mode','open-plugin','notice','leave'])
+const MARKET_PREFS_PACKAGE_ID='shiqi.marketplace'
+const hostOperations=new Set(['appearance-refresh','appearance-select','appearance-mode','open-plugin','notice','leave','prefs-get','prefs-set'])
 const activeTaskMethods=new Set(['prepare','inspectCommunity','inspectCommunityListing','prepareCommunity','apply'])
 const targetRecord=value=>value&&typeof value==='object'&&['official','community'].includes(value.scope)&&
   typeof value.packageId==='string'&&value.packageId.length<=160&&
@@ -38,6 +42,8 @@ export function createMarketFrame({ui,bridge,initialRoute,initialState,appearanc
   frame.setAttribute('sandbox','allow-scripts')
   frame.src=ui.url
   const channel=new MessageChannel()
+  const closeFrame=registerCloseFrame(channel.port1)
+  const tips=bindFrameTips(frame)
   let open=true,pending=0,taskPending=0,guestBusy=false,lastSnapshot=sanitizeSnapshot(initialState)
   const unsubProgress=bridge.onDownloadProgress?.(progress=>{
     if(open&&progress&&(progress.scope==='market-install'||progress.scope==='market-bootstrap')){
@@ -67,13 +73,20 @@ export function createMarketFrame({ui,bridge,initialRoute,initialState,appearanc
     if(method==='open-plugin'&&args.length===1&&targetRecord(args[0]))return openInstalledPlugin(args[0],live)
     if(method==='notice'&&args.length===1&&typeof args[0]==='string'&&args[0].length<=512)return record(args[0])
     if(method==='leave'&&args.length===0)return leave()
+    if(method==='prefs-get'&&args.length===0)return readPluginPrefs(MARKET_PREFS_PACKAGE_ID)
+    if(method==='prefs-set'&&args.length===1&&args[0]&&typeof args[0]==='object'&&!Array.isArray(args[0]))
+      return writePluginPrefs(MARKET_PREFS_PACKAGE_ID,args[0])
     throw Error('invalid market view request')
   }
   frame.addEventListener('load',()=>{
-    if(open)frame.contentWindow.postMessage({kind:'market-start',version:ui.version,initialRoute,initialState:lastSnapshot,appearance:snapshot()},'*',[channel.port2])
+    if(!open)return
+    closeFrame.start()
+    frame.contentWindow.postMessage({kind:'market-start',version:ui.version,initialRoute,initialState:lastSnapshot,appearance:snapshot()},'*',[channel.port2])
   },{once:true})
   channel.port1.onmessage=async({data})=>{
     if(!open||!data)return
+    if(data.kind==='plugin-close-result')return closeFrame.receive(data)
+    if(data.kind==='frame-tooltip')return tips.receive(data)
     if(data.kind==='market-state'){
       const cleaned=sanitizeSnapshot(data.snapshot)
       if(cleaned)lastSnapshot=cleaned
@@ -113,11 +126,13 @@ export function createMarketFrame({ui,bridge,initialRoute,initialState,appearanc
       if(open)channel.port1.postMessage({kind:'market-navigate',route,appearance:snapshot()})
     },
     dispose(){
+      closeFrame.dispose()
       open=false
       guestBusy=false
       unsubProgress?.()
       channel.port1.close()
       channel.port2.close()
+      tips.dispose()
       frame.remove()
       void bridge.closeMarketView(ui.token).catch(()=>{})
     },

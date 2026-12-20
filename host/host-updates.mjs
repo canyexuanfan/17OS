@@ -121,6 +121,20 @@ export async function fetchHostReleaseManifest(source,fetcher){
   throw lastError??Error('host release source unavailable')
 }
 
+export function resolveHostInstallerUrls(release,fileName){
+  const list=[]
+  const add=raw=>{
+    const clean=releaseUrl(raw)
+    if(clean&&!list.includes(clean))list.push(clean)
+  }
+  add(release?.url)
+  if(validVersion(release?.version)&&typeof fileName==='string'&&/^[A-Za-z0-9._-]+$/.test(fileName)){
+    add(`https://17os.hnwen17.top/dl/core/${release.version}/${fileName}`)
+    add(`https://github.com/canyexuanfan/17OS/releases/download/v${release.version}/${fileName}`)
+  }
+  return list
+}
+
 export function openHostReleaseInstaller(source,url,signal,fetcher,extraHeaders){
   if(source.schema===HOST_SOURCE)return openPublicDownload(url,signal,fetcher,extraHeaders)
   return openApprovedDownload(url,signal,fetcher)

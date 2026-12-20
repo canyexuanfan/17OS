@@ -20,6 +20,11 @@ export const SKIN_CONTROL_SHAPES:readonly ['rounded','pill','circle','squircle',
 export const SKIN_WINDOW_CONTROL_STYLES:readonly ['integrated','pill-cluster','orb-dots','sharp-minimal','cyber-frame']
 export const SKIN_ISLAND_STYLES:readonly ['floating','flush','padded-card','neon-frame']
 export const SKIN_RAIL_STYLES:readonly ['minimal','floating-dock','pill-column','orb-rail']
+export const SKIN_CODE_HEX_KEYS:readonly [
+  'codeBg','gutterFg','activeLine','selection','cursor','indentGuide',
+  'diffAddBg','diffAddEdge','diffAddInk','diffDelBg','diffDelEdge','diffDelInk',
+  'synKeyword','synString','synComment','synNumber','synFunction','synType',
+]
 export const SKIN_FRONTEND_TOKEN_KEYS:readonly string[]
 export const SHELL_SKIN_CSS_PROPS:readonly string[]
 export const SHELL_SKIN_DATA_ATTRS:readonly string[]
@@ -53,6 +58,27 @@ export type SkinWallpaperLayer={
   readonly scrim?:number
 }
 
+export type SkinCodeLayer={
+  readonly codeBg?:string
+  readonly gutterFg?:string
+  readonly activeLine?:string
+  readonly selection?:string
+  readonly cursor?:string
+  readonly indentGuide?:string
+  readonly diffAddBg?:string
+  readonly diffAddEdge?:string
+  readonly diffAddInk?:string
+  readonly diffDelBg?:string
+  readonly diffDelEdge?:string
+  readonly diffDelInk?:string
+  readonly synKeyword?:string
+  readonly synString?:string
+  readonly synComment?:string
+  readonly synNumber?:string
+  readonly synFunction?:string
+  readonly synType?:string
+}
+
 export type SkinStyle={
   readonly background?:SkinBackgroundLayer|{readonly light?:SkinBackgroundLayer;readonly dark?:SkinBackgroundLayer}
   readonly wallpapers?:{readonly light?:SkinWallpaperLayer;readonly dark?:SkinWallpaperLayer}
@@ -75,6 +101,7 @@ export type SkinStyle={
     readonly railStyle?:'minimal'|'floating-dock'|'pill-column'|'orb-rail'
     readonly radiusScale?:number
   }
+  readonly code?:SkinCodeLayer|{readonly light?:SkinCodeLayer;readonly dark?:SkinCodeLayer}
 }
 
 export type SkinDefinition={

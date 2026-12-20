@@ -38,6 +38,7 @@ export const SKIN_WALLPAPER_TARGETS=Object.freeze(['canvas','island','both'])
 export const SKIN_WALLPAPER_FITS=Object.freeze(['cover','contain','repeat'])
 export const SKIN_WALLPAPER_POSITIONS=Object.freeze(['center','top','bottom','left','right'])
 export const SKIN_BORDER_STYLES=Object.freeze(['subtle','crisp','glow','double-ring','borderless'])
+export const SKIN_SHADOW_STYLES=Object.freeze(['soft','hard-offset','neon-glow','double-ring','none'])
 export const SKIN_AMBIENT_EFFECTS=Object.freeze([
   'none',
   'aurora-drift',
@@ -52,6 +53,26 @@ export const SKIN_CONTROL_SHAPES=Object.freeze(['rounded','pill','circle','squir
 export const SKIN_WINDOW_CONTROL_STYLES=Object.freeze(['integrated','pill-cluster','orb-dots','sharp-minimal','cyber-frame'])
 export const SKIN_ISLAND_STYLES=Object.freeze(['floating','flush','padded-card','neon-frame'])
 export const SKIN_RAIL_STYLES=Object.freeze(['minimal','floating-dock','pill-column','orb-rail'])
+export const SKIN_CODE_HEX_KEYS=Object.freeze([
+  'codeBg',
+  'gutterFg',
+  'activeLine',
+  'selection',
+  'cursor',
+  'indentGuide',
+  'diffAddBg',
+  'diffAddEdge',
+  'diffAddInk',
+  'diffDelBg',
+  'diffDelEdge',
+  'diffDelInk',
+  'synKeyword',
+  'synString',
+  'synComment',
+  'synNumber',
+  'synFunction',
+  'synType',
+])
 
 const FRONTEND_LIGHT_MAP=Object.freeze({
   paper:'paper',
@@ -238,7 +259,7 @@ function admitWallpapersConfig(raw){
 }
 
 function admitSurfacesConfig(raw){
-  const allowed=['islandOpacity','cardOpacity','backdropBlur','borderStyle']
+  const allowed=['islandOpacity','cardOpacity','backdropBlur','borderStyle','borderWidth','shadowStyle','shadowOffsetPx']
   if(!hasOnlyKeys(raw,allowed))throw Error('invalid skin surfaces')
   const out={}
   if(raw.islandOpacity!==undefined){
@@ -256,6 +277,18 @@ function admitSurfacesConfig(raw){
   if(raw.borderStyle!==undefined){
     if(!SKIN_BORDER_STYLES.includes(raw.borderStyle))throw Error('invalid skin borderStyle')
     out.borderStyle=raw.borderStyle
+  }
+  if(raw.borderWidth!==undefined){
+    if(!finiteInRange(raw.borderWidth,0,3))throw Error('invalid skin borderWidth')
+    out.borderWidth=roundNum(raw.borderWidth)
+  }
+  if(raw.shadowStyle!==undefined){
+    if(!SKIN_SHADOW_STYLES.includes(raw.shadowStyle))throw Error('invalid skin shadowStyle')
+    out.shadowStyle=raw.shadowStyle
+  }
+  if(raw.shadowOffsetPx!==undefined){
+    if(!intInRange(raw.shadowOffsetPx,0,8))throw Error('invalid skin shadowOffsetPx')
+    out.shadowOffsetPx=raw.shadowOffsetPx
   }
   if(!Object.keys(out).length)throw Error('empty skin surfaces')
   return Object.freeze(out)
@@ -286,7 +319,7 @@ function admitMotionConfig(raw){
 }
 
 function admitChromeConfig(raw){
-  const allowed=['controlShape','windowControls','islandStyle','railStyle','radiusScale']
+  const allowed=['controlShape','windowControls','islandStyle','railStyle','radiusScale','cardRadius','controlRadius','chamferPx']
   if(!hasOnlyKeys(raw,allowed))throw Error('invalid skin chrome')
   const out={}
   if(raw.controlShape!==undefined){
@@ -309,13 +342,51 @@ function admitChromeConfig(raw){
     if(!finiteInRange(raw.radiusScale,0,2))throw Error('invalid skin radiusScale')
     out.radiusScale=roundNum(raw.radiusScale)
   }
+  if(raw.cardRadius!==undefined){
+    if(!intInRange(raw.cardRadius,0,36))throw Error('invalid skin cardRadius')
+    out.cardRadius=raw.cardRadius
+  }
+  if(raw.controlRadius!==undefined){
+    if(!intInRange(raw.controlRadius,0,999))throw Error('invalid skin controlRadius')
+    out.controlRadius=raw.controlRadius
+  }
+  if(raw.chamferPx!==undefined){
+    if(!intInRange(raw.chamferPx,0,24))throw Error('invalid skin chamferPx')
+    out.chamferPx=raw.chamferPx
+  }
   if(!Object.keys(out).length)throw Error('empty skin chrome')
   return Object.freeze(out)
 }
 
+function admitCodeLayer(raw){
+  if(!hasOnlyKeys(raw,SKIN_CODE_HEX_KEYS))throw Error('invalid skin code layer')
+  const out={}
+  for(const key of SKIN_CODE_HEX_KEYS){
+    if(raw[key]!==undefined){
+      if(typeof raw[key]!=='string'||!HEX_COLOR.test(raw[key]))throw Error(`invalid skin code ${key}`)
+      out[key]=raw[key].toLowerCase()
+    }
+  }
+  if(!Object.keys(out).length)throw Error('empty skin code layer')
+  return Object.freeze(out)
+}
+
+function admitCodeConfig(raw){
+  if(!isPlainObject(raw))throw Error('invalid skin code')
+  const keys=Reflect.ownKeys(raw)
+  if(!keys.length)throw Error('empty skin code')
+  if(keys.every(k=>k==='light'||k==='dark')){
+    const out={}
+    if(raw.light!==undefined)out.light=admitCodeLayer(raw.light)
+    if(raw.dark!==undefined)out.dark=admitCodeLayer(raw.dark)
+    return Object.freeze(out)
+  }
+  return admitCodeLayer(raw)
+}
+
 export function admitSkinStyle(raw){
   if(raw===undefined||raw===null)return undefined
-  const allowed=['background','wallpapers','surfaces','motion','chrome']
+  const allowed=['background','wallpapers','surfaces','motion','chrome','code']
   if(!hasOnlyKeys(raw,allowed))throw Error('invalid skin style')
   const out={}
   if(raw.background!==undefined)out.background=admitBackgroundConfig(raw.background)
@@ -323,6 +394,7 @@ export function admitSkinStyle(raw){
   if(raw.surfaces!==undefined)out.surfaces=admitSurfacesConfig(raw.surfaces)
   if(raw.motion!==undefined)out.motion=admitMotionConfig(raw.motion)
   if(raw.chrome!==undefined)out.chrome=admitChromeConfig(raw.chrome)
+  if(raw.code!==undefined)out.code=admitCodeConfig(raw.code)
   if(!Object.keys(out).length)throw Error('empty skin style')
   return Object.freeze(out)
 }
@@ -446,6 +518,10 @@ export function decodeSkinAsset(bytes,expectedVersion,{expectedId=null,requireCa
     dark:admitSkinPalette(entry.dark),
     ...(normalizedStyle?{style:normalizedStyle}:{}),
   })
+  if(normalizedStyle?.code){
+    deriveShellCssVariables(skin.light,normalizedStyle,{schemeSlot:'light'})
+    deriveShellCssVariables(skin.dark,normalizedStyle,{schemeSlot:'dark'})
+  }
   if(requireCanonical&&body!==JSON.stringify({
     schemaVersion:value.schemaVersion,
     kind:'skin',
@@ -476,6 +552,11 @@ export function encodeSkinAsset({version,id,name,light,dark,style}){
       ...(normalizedStyle?{style:normalizedStyle}:{}),
     }],
   }
+  if(normalizedStyle?.code){
+    const [entry]=normalized.entries
+    deriveShellCssVariables(entry.light,normalizedStyle,{schemeSlot:'light'})
+    deriveShellCssVariables(entry.dark,normalizedStyle,{schemeSlot:'dark'})
+  }
   const bytes=Buffer.from(SKIN_ASSET_MAGIC+JSON.stringify(normalized),'utf8')
   if(bytes.length>SKIN_ASSET_MAX_BYTES)throw Error('skin asset exceeds 32 KiB limit')
   return bytes
@@ -504,6 +585,10 @@ export function admitFrontendSkinTokens(id,name,tokens,style){
     ?admitSkinPalette(Object.fromEntries(darkKeys.map(k=>[FRONTEND_DARK_MAP[k],tokens[k]])))
     :light
   const normalizedStyle=admitSkinStyle(style)
+  if(normalizedStyle?.code){
+    deriveShellCssVariables(light,normalizedStyle,{schemeSlot:'light'})
+    deriveShellCssVariables(dark,normalizedStyle,{schemeSlot:'dark'})
+  }
   return Object.freeze({
     id,
     name:displayName,
@@ -576,6 +661,10 @@ export const SHELL_SKIN_CSS_PROPS=Object.freeze([
   '--skin-pill-radius',
   '--skin-avatar-radius',
   '--skin-control-clip',
+  '--skin-card-radius',
+  '--skin-card-clip',
+  '--skin-card-border',
+  '--skin-card-shadow',
   '--skin-island-margin',
   '--skin-island-border',
   '--skin-surface-blur',
@@ -598,6 +687,24 @@ export const SHELL_SKIN_CSS_PROPS=Object.freeze([
   '--skin-btn-hover-transform',
   '--skin-btn-active-transform',
   '--skin-card-hover-transform',
+  '--code-bg',
+  '--code-gutter-fg',
+  '--code-active-line',
+  '--code-selection',
+  '--code-cursor',
+  '--code-indent-guide',
+  '--diff-add-bg',
+  '--diff-add-edge',
+  '--diff-add-ink',
+  '--diff-del-bg',
+  '--diff-del-edge',
+  '--diff-del-ink',
+  '--syn-keyword',
+  '--syn-string',
+  '--syn-comment',
+  '--syn-number',
+  '--syn-function',
+  '--syn-type',
 ])
 
 export const SHELL_SKIN_DATA_ATTRS=Object.freeze([
@@ -666,7 +773,8 @@ function buildBackgroundLayers(p,dark,bgLayer){
   }
 }
 
-function buildGeometryTokens(chrome,borderStyle,p,dark){
+function buildGeometryTokens(chrome,surfaces,p,dark){
+  const borderStyle=surfaces?.borderStyle??'subtle'
   const controlShape=chrome?.controlShape??'rounded'
   const windowControls=chrome?.windowControls??'integrated'
   const islandStyle=chrome?.islandStyle??'floating'
@@ -676,52 +784,113 @@ function buildGeometryTokens(chrome,borderStyle,p,dark){
 
   let rXs=px(6),rSm=px(9),rMd=px(13),rLg=px(18)
   let ctrlR=rSm,chromeR=px(7),railBtnR=px(9),pillR='999px',avatarR='50%',clip='none'
+  let cardR=px(16),cardClip='none'
 
   if(controlShape==='pill'){
     rXs=px(10);rSm='999px';rMd=px(18);rLg=px(24)
     ctrlR='999px';chromeR='999px';railBtnR='999px';pillR='999px';avatarR='999px'
+    cardR=px(24)
   }else if(controlShape==='circle'){
     rXs=px(10);rSm=px(14);rMd=px(18);rLg=px(24)
     ctrlR='999px';chromeR='50%';railBtnR='50%';pillR='999px';avatarR='50%'
+    cardR=px(22)
   }else if(controlShape==='squircle'){
     rXs=px(9);rSm=px(13);rMd=px(18);rLg=px(24)
     ctrlR=px(13);chromeR=px(11);railBtnR=px(13);pillR=px(15);avatarR=px(10)
+    cardR=px(22)
   }else if(controlShape==='sharp'){
-    rXs='2px';rSm='3px';rMd='4px';rLg='6px'
-    ctrlR='2px';chromeR='2px';railBtnR='3px';pillR='3px';avatarR='3px'
+    rXs='0px';rSm='0px';rMd='0px';rLg='0px'
+    ctrlR='0px';chromeR='0px';railBtnR='0px';pillR='0px';avatarR='0px'
+    cardR='0px'
   }else if(controlShape==='cyber-cut'){
-    rXs='2px';rSm='3px';rMd='5px';rLg='8px'
-    ctrlR='2px';chromeR='2px';railBtnR='3px';pillR='3px';avatarR='4px'
-    clip='polygon(7px 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%, 0 7px)'
+    rXs='0px';rSm='0px';rMd='0px';rLg='0px'
+    ctrlR='0px';chromeR='0px';railBtnR='0px';pillR='0px';avatarR='2px'
+    cardR='0px'
+    clip='polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px)'
+    cardClip='polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px)'
+  }
+
+  // Skin-declared bounded geometry overrides (S17SKN01 v2 open contract)
+  if(chrome?.cardRadius!==undefined)cardR=`${chrome.cardRadius}px`
+  if(chrome?.controlRadius!==undefined)ctrlR=`${chrome.controlRadius}px`
+  if(chrome?.chamferPx!==undefined){
+    const c=chrome.chamferPx
+    if(c<=0){
+      clip='none'
+      cardClip='none'
+    }else{
+      const s=Math.max(4,Math.round(c*0.5))
+      clip=`polygon(${s}px 0, 100% 0, 100% calc(100% - ${s}px), calc(100% - ${s}px) 100%, 0 100%, 0 ${s}px)`
+      cardClip=`polygon(${c}px 0, 100% 0, 100% calc(100% - ${c}px), calc(100% - ${c}px) 100%, 0 100%, 0 ${c}px)`
+    }
   }
 
   if(windowControls==='pill-cluster')chromeR='999px'
   else if(windowControls==='orb-dots')chromeR='50%'
-  else if(windowControls==='sharp-minimal'||windowControls==='cyber-frame')chromeR='2px'
+  else if(windowControls==='sharp-minimal'||windowControls==='cyber-frame')chromeR='0px'
 
   if(railStyle==='orb-rail')railBtnR='50%'
   else if(railStyle==='pill-column')railBtnR='999px'
 
-  let islandRadius=px(14),islandMargin='0 8px 8px 0'
+  let islandRadius=controlShape==='sharp'||controlShape==='cyber-cut'?'0px':px(14),islandMargin='0 8px 8px 0'
   if(islandStyle==='flush'){
     islandRadius='0px'
     islandMargin='0'
   }else if(islandStyle==='padded-card'){
-    islandRadius=px(20)
+    islandRadius=controlShape==='sharp'||controlShape==='cyber-cut'?'0px':px(20)
     islandMargin='4px 12px 12px 2px'
   }else if(islandStyle==='neon-frame'){
-    islandRadius=controlShape==='sharp'||controlShape==='cyber-cut'?'6px':px(16)
+    islandRadius=controlShape==='sharp'||controlShape==='cyber-cut'?'0px':px(16)
     islandMargin='2px 10px 10px 0'
   }
 
-  let islandBorder=`1px solid ${rgbaFromHex(p.ink,dark?0.15:0.085)}`
-  if(borderStyle==='crisp')islandBorder=`1px solid ${rgbaFromHex(p.ink,dark?0.28:0.18)}`
-  else if(borderStyle==='glow'||islandStyle==='neon-frame')islandBorder=`1px solid ${rgbaFromHex(p.accent,dark?0.52:0.38)}`
-  else if(borderStyle==='double-ring')islandBorder=`2px solid ${rgbaFromHex(p.accent,dark?0.34:0.24)}`
-  else if(borderStyle==='borderless')islandBorder='1px solid transparent'
+  const bw=(fallback)=>surfaces?.borderWidth!==undefined?`${surfaces.borderWidth}px`:fallback
+  let islandBorder=`${bw('1px')} solid ${rgbaFromHex(p.ink,dark?0.15:0.085)}`
+  let cardBorder=`${bw('1px')} solid ${rgbaFromHex(p.ink,dark?0.15:0.085)}`
+  const softShadow=dark
+    ?'0 6px 18px -6px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.26)'
+    :`0 4px 16px -6px ${rgbaFromHex(p.ink,0.06)}, 0 1px 2px ${rgbaFromHex(p.ink,0.03)}`
+  let cardShadow=softShadow
+  const off=surfaces?.shadowOffsetPx??4
+  if(borderStyle==='glow'||islandStyle==='neon-frame'){
+    islandBorder=`${bw('1.5px')} solid ${rgbaFromHex(p.accent,dark?0.58:0.44)}`
+    cardBorder=`${bw('1.5px')} solid ${rgbaFromHex(p.accent,dark?0.54:0.40)}`
+    cardShadow=`0 0 0 1px ${rgbaFromHex(p.accent,dark?0.26:0.16)}, 0 10px 28px -8px ${rgbaFromHex(p.accent,dark?0.44:0.26)}`
+  }else if(borderStyle==='crisp'){
+    islandBorder=`${bw('1px')} solid ${rgbaFromHex(p.ink,dark?0.28:0.18)}`
+    if(controlShape==='sharp'){
+      cardBorder=`${bw('2px')} solid ${rgbaFromHex(p.ink,dark?0.76:0.86)}`
+      cardShadow=`${off}px ${off}px 0 ${rgbaFromHex(p.ink,dark?0.40:0.18)}`
+    }else{
+      cardBorder=`${bw('1.5px')} solid ${rgbaFromHex(p.ink,dark?0.28:0.20)}`
+    }
+  }else if(borderStyle==='double-ring'){
+    islandBorder=`${bw('2px')} solid ${rgbaFromHex(p.accent,dark?0.34:0.24)}`
+    cardBorder=`${bw('1.5px')} solid ${rgbaFromHex(p.accent,dark?0.34:0.24)}`
+    cardShadow=`0 0 0 3px ${rgbaFromHex(p.accent,dark?0.12:0.08)}, 0 8px 22px -8px ${rgbaFromHex(p.ink,dark?0.34:0.08)}`
+  }else if(borderStyle==='borderless'){
+    islandBorder='1px solid transparent'
+    cardBorder='1px solid transparent'
+    cardShadow=dark
+      ?'0 12px 30px -8px rgba(0, 0, 0, 0.48)'
+      :`0 10px 28px -10px ${rgbaFromHex(p.ink,0.10)}, 0 2px 6px ${rgbaFromHex(p.ink,0.04)}`
+  }
+
+  // Skin-declared explicit shadowStyle override (S17SKN01 v2 open contract)
+  if(surfaces?.shadowStyle==='none'){
+    cardShadow='none'
+  }else if(surfaces?.shadowStyle==='soft'){
+    cardShadow=softShadow
+  }else if(surfaces?.shadowStyle==='hard-offset'){
+    cardShadow=`${off}px ${off}px 0 ${rgbaFromHex(p.ink,dark?0.42:0.20)}`
+  }else if(surfaces?.shadowStyle==='neon-glow'){
+    cardShadow=`0 0 0 1px ${rgbaFromHex(p.accent,dark?0.28:0.18)}, 0 10px 28px -8px ${rgbaFromHex(p.accent,dark?0.46:0.28)}`
+  }else if(surfaces?.shadowStyle==='double-ring'){
+    cardShadow=`0 0 0 3px ${rgbaFromHex(p.accent,dark?0.14:0.09)}, 0 8px 22px -8px ${rgbaFromHex(p.ink,dark?0.34:0.08)}`
+  }
 
   return {
-    rXs,rSm,rMd,rLg,ctrlR,chromeR,railBtnR,islandRadius,pillR,avatarR,clip,islandMargin,islandBorder,
+    rXs,rSm,rMd,rLg,ctrlR,chromeR,railBtnR,islandRadius,pillR,avatarR,clip,cardR,cardClip,cardBorder,cardShadow,islandMargin,islandBorder,
     controlShape,windowControls,islandStyle,railStyle,
   }
 }
@@ -787,6 +956,113 @@ function buildMotionTokens(motion,p,dark){
   }
 }
 
+function ensureSurfaceContrast(baseBg,tintHex,maxWeight,inkHex,minRatio=SKIN_MIN_CONTRAST+0.15){
+  let lo=0,hi=maxWeight,best=baseBg
+  const full=mixHex(baseBg,tintHex,maxWeight)
+  if(contrastRatio(inkHex,full)>=minRatio)return full
+  for(let step=0;step<14;step++){
+    const mid=(lo+hi)/2
+    const candidate=mixHex(baseBg,tintHex,mid)
+    if(contrastRatio(inkHex,candidate)>=minRatio){
+      best=candidate
+      lo=mid
+    }else{
+      hi=mid
+    }
+  }
+  return best
+}
+
+function ensureForegroundOnSurfaces(candidateHex,surfaces,dark,inkHex,minRatio=SKIN_MIN_CONTRAST+0.08){
+  if(surfaces.every(bg=>contrastRatio(candidateHex,bg)>=minRatio))return candidateHex
+  for(const pole of [inkHex,dark?'#ffffff':'#000000']){
+    if(!surfaces.every(bg=>contrastRatio(pole,bg)>=SKIN_MIN_CONTRAST))continue
+    let lo=0,hi=1,best=pole
+    for(let step=0;step<16;step++){
+      const mid=(lo+hi)/2
+      const mixed=mixHex(candidateHex,pole,mid)
+      if(surfaces.every(bg=>contrastRatio(mixed,bg)>=minRatio)){
+        best=mixed
+        hi=mid
+      }else{
+        lo=mid
+      }
+    }
+    return best
+  }
+  return inkHex
+}
+
+function buildCodeTokens(p,dark,codeLayer){
+  const codeBg=codeLayer?.codeBg??mixHex(p.paper,dark?p.soft:p.raised,dark?0.36:0.45)
+  const diffAddBg=codeLayer?.diffAddBg??ensureSurfaceContrast(codeBg,dark?'#15803d':'#16a34a',dark?0.20:0.11,p.ink)
+  const diffDelBg=codeLayer?.diffDelBg??ensureSurfaceContrast(codeBg,dark?'#b91c1c':'#dc2626',dark?0.20:0.10,p.ink)
+  const codeSurfaces=[codeBg,diffAddBg,diffDelBg]
+
+  const gutterFg=codeLayer?.gutterFg??ensureForegroundOnSurfaces(p.muted,[codeBg],dark,p.ink)
+  const activeLine=codeLayer?.activeLine??rgbaFromHex(p.accent,dark?0.12:0.075)
+  const selection=codeLayer?.selection??rgbaFromHex(p.accent,dark?0.28:0.19)
+  const cursor=codeLayer?.cursor??p.accent
+  const indentGuide=codeLayer?.indentGuide??rgbaFromHex(p.ink,dark?0.13:0.09)
+
+  const diffAddEdge=codeLayer?.diffAddEdge??mixHex(codeBg,dark?'#2ea043':'#16a34a',dark?0.62:0.52)
+  const diffDelEdge=codeLayer?.diffDelEdge??mixHex(codeBg,dark?'#f85149':'#dc2626',dark?0.62:0.50)
+  const diffAddInk=codeLayer?.diffAddInk??ensureForegroundOnSurfaces(
+    dark?'#56d364':'#166534',[diffAddBg,codeBg,p.paper,p.raised],dark,p.ink,
+  )
+  const diffDelInk=codeLayer?.diffDelInk??ensureForegroundOnSurfaces(
+    dark?'#ff7b72':'#991b1b',[diffDelBg,codeBg,p.paper,p.raised],dark,p.ink,
+  )
+
+  const synKeyword=codeLayer?.synKeyword??ensureForegroundOnSurfaces(
+    mixHex(dark?'#d2a8ff':'#7c3aed',p.accent,0.16),codeSurfaces,dark,p.ink,
+  )
+  const synString=codeLayer?.synString??ensureForegroundOnSurfaces(
+    mixHex(dark?'#7ee787':'#116329',p.ink,0.08),codeSurfaces,dark,p.ink,
+  )
+  const synComment=codeLayer?.synComment??ensureForegroundOnSurfaces(
+    mixHex(p.muted,p.ink,dark?0.08:0.12),codeSurfaces,dark,p.ink,
+  )
+  const synNumber=codeLayer?.synNumber??ensureForegroundOnSurfaces(
+    mixHex(dark?'#ffa657':'#9a3412',p.accent,0.14),codeSurfaces,dark,p.ink,
+  )
+  const synFunction=codeLayer?.synFunction??ensureForegroundOnSurfaces(
+    mixHex(dark?'#79c0ff':'#0550ae',p.accent,0.22),codeSurfaces,dark,p.ink,
+  )
+  const synType=codeLayer?.synType??ensureForegroundOnSurfaces(
+    mixHex(dark?'#56d4dd':'#0e7490',p.accent,0.20),codeSurfaces,dark,p.ink,
+  )
+
+  if(codeLayer){
+    const checks=[
+      ['ink','codeBg',p.ink,codeBg],
+      ['ink','diffAddBg',p.ink,diffAddBg],
+      ['ink','diffDelBg',p.ink,diffDelBg],
+      ['gutterFg','codeBg',gutterFg,codeBg],
+      ['diffAddInk','diffAddBg',diffAddInk,diffAddBg],
+      ['diffAddInk','codeBg',diffAddInk,codeBg],
+      ['diffDelInk','diffDelBg',diffDelInk,diffDelBg],
+      ['diffDelInk','codeBg',diffDelInk,codeBg],
+      ...[['synKeyword',synKeyword],['synString',synString],['synComment',synComment],
+        ['synNumber',synNumber],['synFunction',synFunction],['synType',synType]]
+        .flatMap(([name,fg])=>[['codeBg',codeBg],['diffAddBg',diffAddBg],['diffDelBg',diffDelBg]]
+          .map(([bgName,bg])=>[name,bgName,fg,bg])),
+    ]
+    for(const [fgName,bgName,fg,bg] of checks){
+      const ratio=contrastRatio(fg,bg)
+      if(ratio<SKIN_MIN_CONTRAST){
+        throw Error(`skin code contrast is too low (${fgName} on ${bgName}: ${ratio.toFixed(2)} < ${SKIN_MIN_CONTRAST})`)
+      }
+    }
+  }
+
+  return {
+    codeBg,gutterFg,activeLine,selection,cursor,indentGuide,
+    diffAddBg,diffAddEdge,diffAddInk,diffDelBg,diffDelEdge,diffDelInk,
+    synKeyword,synString,synComment,synNumber,synFunction,synType,
+  }
+}
+
 export function deriveShellCssVariables(rawPalette,rawStyle=undefined,options={}){
   const p=admitSkinPalette(rawPalette)
   const style=admitSkinStyle(rawStyle)
@@ -828,8 +1104,12 @@ export function deriveShellCssVariables(rawPalette,rawStyle=undefined,options={}
   const paperSurface=islandAlpha<1?rgbaFromHex(p.paper,islandAlpha):p.paper
   const raisedSurface=cardAlpha<1?rgbaFromHex(p.raised,cardAlpha):p.raised
 
-  const geo=buildGeometryTokens(style?.chrome,borderStyle,p,dark)
+  const geo=buildGeometryTokens(style?.chrome,surfaces,p,dark)
   const mot=buildMotionTokens(style?.motion,p,dark)
+  const codeConfig=style?.code&&(Object.hasOwn(style.code,'light')||Object.hasOwn(style.code,'dark'))
+    ?(style.code[schemeKey]??style.code.light??style.code.dark)
+    :style?.code
+  const code=buildCodeTokens(p,dark,codeConfig)
 
   const islandGlow=(borderStyle==='glow'||geo.islandStyle==='neon-frame')
     ?`, 0 0 0 1px ${rgbaFromHex(p.accent,dark?0.28:0.18)}, 0 0 28px -6px ${rgbaFromHex(p.accent,dark?0.36:0.22)}`
@@ -887,6 +1167,10 @@ export function deriveShellCssVariables(rawPalette,rawStyle=undefined,options={}
     '--skin-pill-radius':geo.pillR,
     '--skin-avatar-radius':geo.avatarR,
     '--skin-control-clip':geo.clip,
+    '--skin-card-radius':geo.cardR,
+    '--skin-card-clip':geo.cardClip,
+    '--skin-card-border':geo.cardBorder,
+    '--skin-card-shadow':geo.cardShadow,
     '--skin-island-margin':geo.islandMargin,
     '--skin-island-border':geo.islandBorder,
     '--skin-surface-blur':surfaceBlur,
@@ -909,6 +1193,24 @@ export function deriveShellCssVariables(rawPalette,rawStyle=undefined,options={}
     '--skin-btn-hover-transform':mot.btnHover,
     '--skin-btn-active-transform':mot.btnActive,
     '--skin-card-hover-transform':mot.cardHover,
+    '--code-bg':code.codeBg,
+    '--code-gutter-fg':code.gutterFg,
+    '--code-active-line':code.activeLine,
+    '--code-selection':code.selection,
+    '--code-cursor':code.cursor,
+    '--code-indent-guide':code.indentGuide,
+    '--diff-add-bg':code.diffAddBg,
+    '--diff-add-edge':code.diffAddEdge,
+    '--diff-add-ink':code.diffAddInk,
+    '--diff-del-bg':code.diffDelBg,
+    '--diff-del-edge':code.diffDelEdge,
+    '--diff-del-ink':code.diffDelInk,
+    '--syn-keyword':code.synKeyword,
+    '--syn-string':code.synString,
+    '--syn-comment':code.synComment,
+    '--syn-number':code.synNumber,
+    '--syn-function':code.synFunction,
+    '--syn-type':code.synType,
   })
 
   const attributes=Object.freeze({

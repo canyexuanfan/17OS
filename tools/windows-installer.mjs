@@ -360,7 +360,7 @@ export async function buildWindowsInstaller({ compiler, directory, version, file
       resolve(stage, 'DesktopSetupShortcuts.cs')], 20_000)
     const wizardControls = await buildWizardControls(stage, run, controls)
     await run(resolve(dirname(compiler), 'Bin/makensis.exe'), ['/INPUTCHARSET', 'UTF8', '/V2', '/NOCD', '/NOCONFIG', '/DVERSION=' + version, '/DS17_PROGRAM_DIRECTORY=' + windowsProgramDirectory,
-      '/DS17_INSTALLER_FILENAME=' + name, resolve(stage, 'desktop-setup.nsi')], 180_000)
+      '/DS17_INSTALLER_FILENAME=' + name, resolve(stage, 'desktop-setup.nsi')], 600_000)
     await verifyInstallerSources(stage, sourceFiles)
     await verifyPayload()
     await verifyWindowsInstallerToolchain(compiler)

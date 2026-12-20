@@ -27,6 +27,24 @@
   --danger-bg: #f9ede8;
   --danger-edge: #deb9ab;
   --danger-ink: #86392d;
+  --code-bg: #fcfbf8;
+  --code-gutter-fg: #596b68;
+  --code-active-line: rgba(15, 118, 106, 0.075);
+  --code-selection: rgba(15, 118, 106, 0.19);
+  --code-cursor: #0f766a;
+  --code-indent-guide: rgba(19, 32, 30, 0.09);
+  --diff-add-bg: #e4f4e8;
+  --diff-add-edge: #6ec486;
+  --diff-add-ink: #166534;
+  --diff-del-bg: #f9e4e3;
+  --diff-del-edge: #ea7d7c;
+  --diff-del-ink: #991b1b;
+  --syn-keyword: #6b43d5;
+  --syn-string: #116028;
+  --syn-comment: #50615e;
+  --syn-number: #843f1f;
+  --syn-function: #0759a2;
+  --syn-type: #0e7489;
   --radius-xs: 6px;
   --radius-sm: 9px;
   --radius-md: 13px;
@@ -167,7 +185,7 @@ body:has(> .workspace)::after {
 }
 
 /* Frameless Immersive Titlebar */
-header {
+body > header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -177,11 +195,11 @@ header {
   z-index: 20;
 }
 
-:root[data-platform="darwin"] header {
+:root[data-platform="darwin"] body > header {
   padding-left: 78px;
 }
 
-header img {
+body > header img {
   width: 20px;
   height: 20px;
   border-radius: 5px;
@@ -325,6 +343,11 @@ header img {
   stroke: none;
   opacity: 0;
   transition: opacity 140ms var(--ease-out);
+}
+
+.slot-toggle-btn[aria-pressed="mixed"] svg .slot-fill {
+  fill: currentColor;
+  opacity: 0.4;
 }
 
 .slot-toggle-btn[aria-pressed="true"] svg .slot-fill {
@@ -566,6 +589,26 @@ main:has(> .market-frame:not([hidden]), > .warm-surface-slot.is-market-slot:not(
   height: 100%;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+.session-subtab-overlay {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--skin-paper-surface, var(--paper));
+  border-top: 1px solid var(--line);
+}
+
+.session-subtab-overlay[hidden] {
+  display: none !important;
+}
+
+.session-subtab-overlay.is-occluded {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 main:not(:has(> :not([hidden]))) {
@@ -822,12 +865,13 @@ h2 {
 .section,
 .card,
 .confirm {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border: var(--skin-card-border, 1px solid var(--line));
+  border-radius: var(--skin-card-radius, var(--radius-md));
+  clip-path: var(--skin-card-clip, none);
   background: var(--skin-raised-surface, var(--raised));
   padding: 18px 20px;
   margin-bottom: 14px;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--skin-card-shadow, var(--shadow-card));
   transition: transform var(--skin-transition-ms, 155ms) var(--ease-out), box-shadow var(--skin-transition-ms, 155ms) var(--ease-out), border-color var(--skin-transition-ms, 155ms) var(--ease-out);
 }
 
@@ -877,9 +921,9 @@ dd {
   background: var(--backdrop);
   backdrop-filter: blur(6px);
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  padding: 56px 20px 20px;
+  padding: 20px;
   animation: fade-in 130ms ease both;
 }
 
@@ -888,12 +932,16 @@ dd {
 }
 
 .command-palette {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: 100%;
   width: min(540px, 100%);
   background: color-mix(in srgb, var(--raised) 95%, transparent);
   backdrop-filter: blur(24px) saturate(160%);
-  border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  box-shadow: var(--shadow-float);
+  border: var(--skin-card-border, 1px solid var(--line-strong));
+  border-radius: var(--skin-card-radius, 16px);
+  clip-path: var(--skin-card-clip, none);
+  box-shadow: var(--skin-card-shadow, var(--shadow-float));
   overflow: hidden;
   animation: modal-pop 170ms var(--ease-out) both;
 }
@@ -918,6 +966,7 @@ dd {
 }
 
 .command-input {
+  min-width: 0;
   flex: 1;
   border: 0;
   background: transparent;
@@ -1241,4 +1290,32 @@ dd {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* Never let an iframe or dock divider clip edge hints. The visual copy
+   is inert, below native modal UI, and uses the current shell palette. */
+[data-shell-tip] { opacity: 0 !important; pointer-events: none !important; }
+.shell-frame-tooltip {
+  position: fixed;
+  z-index: 110;
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  pointer-events: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  border: 1px solid var(--tip-edge);
+  border-radius: 8px;
+  padding: 5px 10px;
+  color: var(--tip-ink);
+  background: var(--tip-bg);
+  box-shadow: var(--shadow-md, var(--shadow-float));
+  font-size: calc(11.6rem / 14);
+  font-weight: 520;
+  line-height: 1.42;
 }

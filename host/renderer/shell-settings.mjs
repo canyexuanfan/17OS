@@ -1,13 +1,14 @@
+import {bindSettingsText} from './settings-text.mjs'
 import {shortcutError,shortcutIdentity,shortcutLabel,shortcutPlatform} from './shortcuts.mjs'
 import {deriveShellCssVariables,SHELL_SKIN_CSS_PROPS,SHELL_SKIN_DATA_ATTRS} from '../../plugins/sdk/skin-contract.mjs'
 import {shellText} from './ui-text.mjs'
 
 export const coreSettingsPages=[
-  ['general','常规'],['shortcuts','键盘快捷键'],['storage','存储管理'],['diagnostics','运行状态'],
+  ['general','常规'],['placements',shellText('settings.navCorePlacements')],['shortcuts','键盘快捷键'],['storage','存储管理'],['diagnostics','运行状态'],
 ]
 
 const PAGE_META={
-  general:['常规外观','调整界面排版松紧、文字大小、对比度与动画效果，修改后立即生效。'],
+  general:['常规与外观','按主题色彩、排版动效与工作台分栏清晰分组，修改后立即生效。'],
   shortcuts:['键盘快捷键','点击右侧按键框后直接按下新的组合键即可修改，系统会自动避免与常用按键冲突。'],
   storage:['存储管理','查看本地数据与插件的保存目录，以及所在磁盘的剩余可用空间。'],
   diagnostics:['运行状态','查看当前窗口运行的后台进程数量与实时内存占用。'],
@@ -19,6 +20,9 @@ const groups={
     ['ui.density','信息密度','舒适',['舒适','紧凑'],'选择宽松舒适或紧凑高密度的界面排版'],
     ['ui.fontSize','界面字号',14,undefined,'调整界面与设置面板的基础文字大小（12–22 px）'],
     ['ui.highContrast','增强对比度',false,undefined,'开启后优先使用高对比度默认外观，暂停自定义皮肤'],
+    ['ui.panelCycle',shellText('panel.policy'),shellText('panel.auto'),['auto','two','three'].map(k=>shellText('panel.'+k)),shellText('panel.policyTip')],
+    ['ui.rememberPanels',shellText('panel.remember'),true,undefined,shellText('panel.rememberTip')],
+    ['ui.pluginIdleRelease','插件空闲释放时长','20 秒',['立即释放','20 秒','60 秒','5 分钟'],'未点击插件零内存占用；切走面板或对话子标签后，超过此时长未再访问即自动销毁视图并释放后台进程'],
     ['ui.reduceMotion','减少动画',false,undefined,'关闭侧栏展开、页面切换等过渡动画'],
   ],
   shortcuts:[
@@ -26,6 +30,20 @@ const groups={
     ['ui.shortcut.search','全局搜索','Ctrl+F',undefined,'快速打开全局搜索与跳转面板'],
   ],
 }
+
+const skinTitle='外观主题皮肤'
+const skinHint='选择已安装并启用的签名皮肤；停用或卸载皮肤后会自动恢复默认暖白外观'
+const resetLabel='恢复本页默认'
+
+bindSettingsText(document.querySelector('#application-rail'),()=>[
+  [650,'14 px','"JetBrains Mono", "Cascadia Code", Consolas, monospace',12.5],
+  [600,[skinTitle,shellText('skin.default.label'),shellText('settings.navCoreAbout'),
+    ...coreSettingsPages.map(([,label])=>label),
+    ...groups.general.flatMap(([,name,,options])=>[name,...(options??[])])].join('')],
+  [400,[PAGE_META.general[1],skinHint,...groups.general.map(([, , , ,hint])=>hint)].join(''),undefined,12.2],
+  [700,PAGE_META.general[0]+coreSettingsPages[0][1]+shellText('settings.navSystemGroup')+shellText('settings.navPluginsGroup')],
+  [600,resetLabel,undefined,12.5],
+])
 
 const storageKey='s17.shell.preferences.v1'
 const SKIN_ID_RE=/^(?:default|[A-Za-z0-9][A-Za-z0-9._:/-]{0,120})$/
@@ -60,6 +78,14 @@ export function onShellAppearanceApplied(listener){
   if(typeof listener!=='function')return ()=>{}
   appearanceAppliedListeners.add(listener)
   return ()=>appearanceAppliedListeners.delete(listener)
+}
+
+export function getShellIdleReleaseMs(source=values){
+  const raw=source?.['ui.pluginIdleRelease']??values['ui.pluginIdleRelease']
+  if(raw==='立即释放')return 0
+  if(raw==='60 秒')return 60_000
+  if(raw==='5 分钟')return 300_000
+  return 20_000
 }
 
 function notifyAppearanceApplied(){
@@ -265,10 +291,15 @@ function formatChordFromEvent(event){
 function platformInspection(page,content,{bridge,el,button,message}){
   const storage=page==='storage'
   const [heading,subtitle]=PAGE_META[page]
-  const head=el('div',undefined,'settings-head')
-  const headText=el('div')
-  headText.append(el('h2',heading),el('p',subtitle,'settings-sub'))
+  const head=el('div',undefined,'settings-head is-bordered')
+  const headText=el('div',undefined,'settings-head-copy')
+  headText.append(
+    el('div',shellText('settings.eyebrowSystem'),'settings-eyebrow'),
+    el('h2',heading),
+    el('p',subtitle,'settings-sub'),
+  )
   const reload=button('刷新数据',()=>void loadData(),'刷新当前磁盘与内存状态')
+  reload.className='place-ghost-btn'
   head.append(headText,reload)
   content.append(head)
 
@@ -281,7 +312,7 @@ function platformInspection(page,content,{bridge,el,button,message}){
   const fmtMiB=v=>Number.isFinite(v)?new Intl.NumberFormat('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:1}).format(v/1024**2)+' MiB':'未获取'
 
   let diagPollTimer=null
-  let diagBootTimer=null
+  let diagnosticsDetails
   let inFlightLoad=false
 
   function scheduleDiagnosticsSync(){
@@ -290,6 +321,7 @@ function platformInspection(page,content,{bridge,el,button,message}){
     if(storage||!content.isConnected)return
     diagPollTimer=setTimeout(()=>{
       if(!content.isConnected)return
+      if(content.closest('[hidden]')||document.hidden)return scheduleDiagnosticsSync()
       void loadData({silent:true})
     },2000)
   }
@@ -305,7 +337,7 @@ function platformInspection(page,content,{bridge,el,button,message}){
     try{
       const result=await bridge.platformInfo(page)
       if(!content.isConnected)return
-      bodyWrap.replaceChildren()
+      if(storage)bodyWrap.replaceChildren()
       if(storage){
         const total=Number(result.totalBytes)||0
         const avail=Number(result.availableBytes)||0
@@ -330,11 +362,12 @@ function platformInspection(page,content,{bridge,el,button,message}){
         card.append(prog,el('p',`已使用 ${fmtGiB(used)} · 剩余可用 ${fmtGiB(avail)}`))
 
         const pathBox=el('div',undefined,'storage-path-box')
-        pathBox.append(el('code',result.directory))
+        const storageRoot=result.dataBase||result.directory
+        pathBox.append(el('code',storageRoot))
         const pathActions=el('div',undefined,'storage-path-actions')
         const copyBtn=button('复制路径',async()=>{
           try{
-            await bridge.copyText(result.directory)
+            await bridge.copyText(storageRoot)
             copyBtn.textContent='已复制'
             setTimeout(()=>{if(copyBtn.isConnected)copyBtn.textContent='复制路径'},1400)
           }catch{}
@@ -360,14 +393,14 @@ function platformInspection(page,content,{bridge,el,button,message}){
               status.textContent='所选目录已是当前使用的数据存储目录。'
               return
             }
-            if(res?.status==='migrated'){
+            if(res?.status==='migrated'||res?.status==='queued'){
               status.textContent=''
               migrateBanner.hidden=false
               migrateBanner.replaceChildren()
               const infoCol=el('div',undefined,'storage-migrate-text')
               infoCol.append(
-                el('strong','数据与已安装插件已安全复制至新目录'),
-                el('span',`新位置：${res.targetDirectory}（重启十七°OS 后正式切换至新磁盘）`),
+                el('strong','重启后迁移桌面与插件数据，原目录将保留'),
+                el('span',`新位置：${res.targetBase||res.targetDirectory}`),
               )
               const restartBtn=button('立即重启生效',()=>{
                 restartBtn.disabled=true
@@ -398,19 +431,37 @@ function platformInspection(page,content,{bridge,el,button,message}){
         bodyWrap.append(metrics,card)
       }else{
         const metrics=el('div',undefined,'bento-metrics')
-        const wsHint=Number.isFinite(result.privateWorkingSetBytes)
-          ?shellText('settings.diagnosticWorkingSetWithPrivate',{privateWs:fmtMiB(result.privateWorkingSetBytes)})
-          :shellText('settings.diagnosticWorkingSetHint')
-        for(const [lbl,val,sub] of [
-          [shellText('settings.diagnosticProcesses'),String(result.processes)+' 个',shellText('settings.diagnosticProcessesHint')],
-          [shellText('settings.diagnosticWorkingSet'),fmtMiB(result.workingSetBytes),wsHint],
-          [shellText('settings.diagnosticPrivateCommit'),fmtMiB(result.privateBytes),shellText('settings.diagnosticPrivateCommitHint')],
-        ]){
+        const addCard=(parent,key,value,hint=key+'Hint')=>{
           const m=el('div',undefined,'bento-metric-card')
-          m.append(el('span',lbl,'bento-metric-label'),el('strong',val,'bento-metric-value'),el('span',sub,'bento-metric-sub'))
-          metrics.append(m)
+          m.title=shellText('settings.diagnostic'+hint)
+          m.append(el('span',shellText('settings.diagnostic'+key),'bento-metric-label'),
+            el('strong',value,'bento-metric-value'),el('span',m.title,'bento-metric-sub'))
+          parent.append(m)
         }
-        bodyWrap.append(metrics)
+        const count=n=>shellText('settings.diagnosticCount',{count:n})
+        const waiting=shellText('settings.diagnosticWaiting')
+        addCard(metrics,'Memory',fmtMiB(result.privateWorkingSetBytes).replace(' MiB',' MB'),result.partialMemory?'Partial':'MemoryHint')
+        addCard(metrics,'Cpu',Number.isFinite(result.cpuPercent)?result.cpuPercent.toFixed(1)+'%':waiting,
+          result.partialCpu&&Number.isFinite(result.cpuPercent)?'Partial':'CpuHint')
+        addCard(metrics,'Processes',count(result.processes))
+        if(!diagnosticsDetails){
+          diagnosticsDetails=el('details',undefined,'diagnostic-advanced')
+          const toggle=el('summary',shellText('settings.diagnosticAdvanced'))
+          toggle.title=shellText('settings.diagnosticAdvancedTip')
+          diagnosticsDetails.append(toggle)
+          bodyWrap.append(metrics,diagnosticsDetails)
+        }else bodyWrap.firstElementChild.replaceWith(metrics)
+        const refreshDetails=()=>{
+          diagnosticsDetails.querySelector('.bento-metrics')?.remove()
+          if(!diagnosticsDetails.open)return
+          const extra=el('div',undefined,'bento-metrics')
+          addCard(extra,'WorkingSet',fmtMiB(result.workingSetBytes))
+          addCard(extra,'PrivateCommit',fmtMiB(result.privateBytes))
+          addCard(extra,'Tree',count(result.treeProcesses??result.processes))
+          diagnosticsDetails.append(extra)
+        }
+        diagnosticsDetails.ontoggle=refreshDetails
+        refreshDetails()
       }
       if(!silent)status.textContent=''
     }catch{
@@ -426,13 +477,7 @@ function platformInspection(page,content,{bridge,el,button,message}){
   }
 
   void loadData({silent:false})
-  if(!storage){
-    diagBootTimer=setTimeout(()=>{
-      clearTimeout(diagBootTimer)
-      diagBootTimer=null
-      if(content.isConnected)void loadData({silent:true})
-    },520)
-  }
+
 }
 
 export function mountCoreSettings(page,content,view){
@@ -447,26 +492,32 @@ export function mountCoreSettings(page,content,view){
   }
 
   const [heading,subtitle]=meta
-  const head=el('div',undefined,'settings-head')
-  const headText=el('div')
-  headText.append(el('h2',heading),el('p',subtitle,'settings-sub'))
+  const head=el('div',undefined,'settings-head is-bordered')
+  const headText=el('div',undefined,'settings-head-copy')
+  headText.append(
+    el('div',shellText('settings.eyebrowSystem'),'settings-eyebrow'),
+    el('h2',heading),
+    el('p',subtitle,'settings-sub'),
+  )
   head.append(headText)
   content.append(head)
 
-  const card=el('section',undefined,'shell-setting-card')
   const status=message('')
   status.className='settings-toast'
   const refreshers=[]
+  const rowsByKey=new Map()
 
+  let skinRow=null
   if(page==='general'){
-    const skinRow=el('div',undefined,'shell-setting-row')
+    skinRow=el('div',undefined,'shell-setting-row')
     const skinInfo=el('div',undefined,'setting-row-info')
     skinInfo.append(
-      el('span','外观主题皮肤','setting-row-title'),
-      el('span','选择已安装并启用的签名皮肤；停用或卸载皮肤后会自动恢复默认暖白外观','setting-row-desc'),
+      el('span',skinTitle,'setting-row-title'),
+      el('span',skinHint,'setting-row-desc'),
     )
     const select=el('select',undefined,'setting-skin-select')
-    select.setAttribute('aria-label','外观主题皮肤')
+    select.setAttribute('aria-label',skinTitle)
+    select.title=skinHint
 
     let previousOptions
     const populateSkinOptions=skins=>{
@@ -510,7 +561,6 @@ export function mountCoreSettings(page,content,view){
 
     refreshers.push(()=>populateSkinOptions(verifiedSkinCache))
     skinRow.append(skinInfo,select)
-    card.append(skinRow)
   }
 
   for(const [key,name,initial,options,desc] of fields){
@@ -519,6 +569,7 @@ export function mountCoreSettings(page,content,view){
     info.append(el('span',name,'setting-row-title'))
     if(desc)info.append(el('span',desc,'setting-row-desc'))
     row.append(info)
+    if(key==='ui.panelCycle')row.classList.add('panel-cycle-row')
 
     if(options){
       const seg=el('div',undefined,'seg-control')
@@ -641,37 +692,103 @@ export function mountCoreSettings(page,content,view){
       refreshers.push(syncKey)
       row.append(rec)
     }
-    card.append(row)
+    rowsByKey.set(key,row)
   }
 
-  if(page==='shortcuts'){
-    for(const [title,desc,keys] of [
-      ['切换左侧导航栏','展开或收起最左侧的导航栏（固定快捷键）',['Ctrl','B']],
-      ['打开设置','快速打开系统与插件设置页面（固定快捷键）',['Ctrl',',']],
-    ]){
-      const row=el('div',undefined,'shell-setting-row')
-      const info=el('div',undefined,'setting-row-info')
-      info.append(el('span',title,'setting-row-title'),el('span',desc,'setting-row-desc'))
-      const right=el('span',undefined,'keycap-static')
-      keys.forEach((k,i)=>{
-        if(i>0)right.append(el('span','+'))
-        right.append(el('kbd',k))
-      })
-      row.append(info,right)
-      card.append(row)
+  if(page==='general'){
+    const appendGroup=(titleKey,subKey,rowNodes)=>{
+      const valid=rowNodes.filter(Boolean)
+      if(!valid.length)return
+      const grp=el('section',undefined,'setting-section-group')
+      const gHead=el('div',undefined,'setting-section-head')
+      gHead.append(
+        el('h3',shellText(titleKey),'setting-section-title'),
+        el('span',shellText(subKey),'setting-section-sub'),
+      )
+      const gCard=el('div',undefined,'shell-setting-card')
+      gCard.append(...valid)
+      grp.append(gHead,gCard)
+      content.append(grp)
     }
+
+    appendGroup('settings.generalGroupTheme','settings.generalGroupThemeSub',[
+      skinRow,
+      rowsByKey.get('ui.colorMode'),
+      rowsByKey.get('ui.highContrast'),
+    ])
+
+    appendGroup('settings.generalGroupType','settings.generalGroupTypeSub',[
+      rowsByKey.get('ui.density'),
+      rowsByKey.get('ui.fontSize'),
+      rowsByKey.get('ui.reduceMotion'),
+    ])
+
+    let jumpRow=null
+    if(typeof view.openPage==='function'){
+      jumpRow=el('div',undefined,'shell-setting-row')
+      const jumpInfo=el('div',undefined,'setting-row-info')
+      const jumpDesc=el('span','','setting-row-desc')
+      const syncJumpDesc=()=>{
+        jumpDesc.textContent=shellText('settings.generalJumpPlacementsDesc',{
+          idle:values['ui.pluginIdleRelease']||'20 秒',
+        })
+      }
+      syncJumpDesc()
+      refreshers.push(syncJumpDesc)
+      jumpInfo.append(
+        el('span',shellText('settings.generalJumpPlacementsTitle'),'setting-row-title'),
+        jumpDesc,
+      )
+      const jumpBtn=button(
+        shellText('settings.generalJumpPlacementsBtn'),
+        ()=>view.openPage('placements'),
+        shellText('settings.generalJumpPlacementsTip'),
+      )
+      jumpBtn.className='place-ghost-btn'
+      jumpRow.append(jumpInfo,jumpBtn)
+    }
+
+    appendGroup('settings.generalGroupDock','settings.generalGroupDockSub',[
+      rowsByKey.get('ui.panelCycle'),
+      rowsByKey.get('ui.rememberPanels'),
+      rowsByKey.get('ui.pluginIdleRelease'),
+      jumpRow,
+    ])
+  }else{
+    const card=el('section',undefined,'shell-setting-card')
+    for(const r of rowsByKey.values())card.append(r)
+    if(page==='shortcuts'){
+      for(const [title,desc,keys] of [
+        ['切换左侧导航栏','展开或收起最左侧的导航栏（固定快捷键）',['Ctrl','B']],
+        ['打开设置','快速打开系统与插件设置页面（固定快捷键）',['Ctrl',',']],
+      ]){
+        const row=el('div',undefined,'shell-setting-row')
+        const info=el('div',undefined,'setting-row-info')
+        info.append(el('span',title,'setting-row-title'),el('span',desc,'setting-row-desc'))
+        const right=el('span',undefined,'keycap-static')
+        right.title=`${title}：${keys.join(' + ')}`
+        keys.forEach((k,i)=>{
+          if(i>0)right.append(el('span','+'))
+          right.append(el('kbd',k))
+        })
+        row.append(info,right)
+        card.append(row)
+      }
+    }
+    content.append(card)
   }
 
   const footer=el('div',undefined,'settings-footer-bar')
-  const resetBtn=button('恢复本页默认',()=>{
+  const resetBtn=button(resetLabel,()=>{
     const next={...values}
     if(page==='general')next['ui.skin']='default'
     for(const [key,,def] of fields)next[key]=def
     if(persist(next,status,'已恢复默认设置')){
       for(const fn of refreshers)fn()
     }
-  })
+  },resetLabel)
+  resetBtn.className='place-ghost-btn'
   footer.append(status,resetBtn)
-  content.append(card,footer)
+  content.append(footer)
   return true
 }

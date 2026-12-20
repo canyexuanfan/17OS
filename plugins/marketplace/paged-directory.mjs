@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {admitCatalog,download,readSignedCatalog,sourceApprovedHosts} from './catalog.mjs'
+import {admitCatalog,download,readSignedCatalog,resolveDirectoryUrls,sourceApprovedHosts} from './catalog.mjs'
 import {fetchCommunity} from './community-network.mjs'
 import {parseCatalogUtcTime} from './market-catalog-time.mjs'
 import {isAuthorSkin} from './author-market-release.mjs'
@@ -74,7 +74,8 @@ export class PagedDirectory {
     this.source=source
     this.fetcher=fetcher
     this.now=now
-    this.url=source?.directoryUrl
+    this.urls=resolveDirectoryUrls(source)
+    this.url=this.urls[0]
   }
   cancel(){
     this.#request?.abort()
@@ -94,17 +95,32 @@ export class PagedDirectory {
   }
   async read(input,watermark,commit,live,deadline=AbortSignal.timeout(18000)){
     if(!directoryPageRequest(input))throw Error('invalid market directory request')
-    if(!this.url)return {available:false}
+    if(!this.urls.length)return {available:false}
     if(this.#request)throw Error('market directory request is busy')
     const controller=new AbortController()
     this.#request=controller
     const signal=AbortSignal.any([controller.signal,deadline])
     const hosts=sourceApprovedHosts(this.source)
-    const read=(url,limit)=>download(url,limit,signal,this.fetcher,hosts,limit)
+    const perUrlMs=this.urls.length>1?7000:18000
+    const readFromDirectory=async(relativePath,limit)=>{
+      let lastErr
+      for(const base of this.urls){
+        signal.throwIfAborted()
+        const targetUrl=relativePath?new URL(relativePath,base).href:base
+        const attemptSig=AbortSignal.any([signal,AbortSignal.timeout(perUrlMs)])
+        try{
+          return await download(targetUrl,limit,attemptSig,this.fetcher,hosts,limit)
+        }catch(err){
+          lastErr=err
+          if(signal.aborted)throw err
+        }
+      }
+      throw lastErr??Error('market directory source unavailable')
+    }
     const check=()=>{signal.throwIfAborted();if(!live())throw Error('market view closed')}
     try{
       if(!this.#root||this.now()-this.#fetched>=TTL||this.now()>=this.#root.expires){
-        const root=readDirectory(await read(this.url,ROOT_BYTES),this.source,this.now())
+        const root=readDirectory(await readFromDirectory('',ROOT_BYTES),this.source,this.now())
         check()
         if(watermark&&(root.sequence<watermark.sequence||
           root.sequence===watermark.sequence&&root.hash!==watermark.hash))throw Error('market directory replay rejected')
@@ -133,7 +149,7 @@ export class PagedDirectory {
       let rows=[],versionCounts={}
       for(let attempt=0;ref&&attempt<4;attempt++){
         const hex=ref.slice(7)
-        const page=admitDirectoryPage(await read(new URL('pages/'+hex.slice(0,2)+'/'+hex+'.json',this.url).href,PAGE_BYTES),
+        const page=admitDirectoryPage(await readFromDirectory('pages/'+hex.slice(0,2)+'/'+hex+'.json',PAGE_BYTES),
           ref,root,this.source,this.now(),packageId)
         check()
         if(!this.current(root))throw Error('market directory changed')

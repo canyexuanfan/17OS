@@ -48,6 +48,7 @@
 }
 
 .workspace-dock > .dock-pane {
+  container-type: size;
   position: absolute;
   min-height: 0;
   min-width: 0;
@@ -88,6 +89,21 @@
   display: none !important;
 }
 
+.dock-home-tabbar {
+  position: absolute;
+  z-index: 7;
+  height: 35px;
+  min-height: 35px;
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.has-home-tabbar #ambient-zero {
+  padding-top: 35px;
+  box-sizing: border-box;
+}
+
 .dock-pane-tabs {
   display: flex;
   align-items: center;
@@ -104,7 +120,8 @@
   max-width: 210px;
   height: 26px;
   padding: 0 4px 0 8px;
-  border-radius: 7px;
+  border-radius: var(--skin-control-radius, 7px);
+  clip-path: var(--skin-control-clip, none);
   border: 1px solid transparent;
   background: transparent;
   color: var(--soft);
@@ -198,7 +215,8 @@
   height: 25px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--skin-control-radius, 6px);
+  clip-path: var(--skin-control-clip, none);
   background: transparent;
   box-shadow: none;
   color: var(--soft);
@@ -254,8 +272,14 @@
   top: 34px;
   left: 8px;
   z-index: 25;
-  min-width: 220px;
+  box-sizing: border-box;
+  min-width: min(220px, calc(100% - 16px));
   max-width: min(300px, calc(100% - 16px));
+  max-height: calc(100cqh - 42px);
+  grid-auto-rows: max-content;
+  overflow: auto;
+  overscroll-behavior: contain;
+  cursor: default;
   padding: 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
@@ -294,6 +318,7 @@
 }
 
 .dock-add-option-left {
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -349,7 +374,7 @@
 
 .dock-empty-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
   gap: 9px;
 }
 
@@ -603,3 +628,5 @@
     display: none !important;
   }
 }
+
+.workspace-dock[hidden], .workspace-dock > .dock-pane[hidden] { display: none; }

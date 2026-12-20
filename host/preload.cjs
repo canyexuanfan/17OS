@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
   openPluginView:(packageId,contributionId)=>ipcRenderer.invoke('os:plugin:view-open',packageId,contributionId),
   closePluginView:token=>ipcRenderer.invoke('os:plugin:view-close',token),
   callPluginView:(token,action,payload)=>ipcRenderer.invoke('os:plugin:frame-call',token,action,payload),
+  reportWebviewViewport:(token,viewport)=>ipcRenderer.invoke('os:plugin:webview-viewport',token,viewport),
   onPluginViewChanged:notify=>{
     const listener=(_event,payload)=>notify(payload)
     ipcRenderer.on('os:plugin:view-changed',listener)
@@ -55,6 +56,7 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
   },
   marketStatus:()=>ipcRenderer.invoke('os:market:status'),
   catalog:()=>ipcRenderer.invoke('os:market:catalog'),
+  directoryPage:request=>ipcRenderer.invoke('os:market:directory-page',request),
   prepare:(action,id)=>ipcRenderer.invoke('os:market:prepare',action,id),
   inspectCommunity:(url,kind='plugin')=>ipcRenderer.invoke('os:market:community-inspect',url,kind),
   inspectCommunityListing:(id,kind='plugin')=>ipcRenderer.invoke('os:market:community-listing',id,kind),

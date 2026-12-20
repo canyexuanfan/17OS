@@ -16,7 +16,7 @@ function makeIcon(paths){
   return svg
 }
 
-export function platformNavigation({move,show,showSettings,openMarketRoute,runPluginAction,message,el,button}){
+export function platformNavigation({move,openMarketRoute,runPluginAction,message,el,button}){
   const rail=byId('application-rail'),logo=byId('rail-toggle')
   const topSearch=byId('top-search'),railSearch=byId('rail-search')
   const bell=byId('notifications'),noticeDot=byId('notice-dot')
@@ -112,11 +112,11 @@ export function platformNavigation({move,show,showSettings,openMarketRoute,runPl
     ]:[]
     return [
       ...marketCommands,
-      {title:'设置 · 常规外观',sub:'调整界面密度、文字大小、对比度与动画效果',icon:ICONS.settings,kbd:'Ctrl ,',keywords:'settings general 设置 常规 密度 字号 动画',run:()=>{move('settings');showSettings('general')}},
-      {title:'设置 · 键盘快捷键',sub:`修改命令面板（${cmdKey}）与搜索快捷键`,icon:ICONS.key,keywords:'shortcuts keymap 键盘 快捷键 热键',run:()=>{move('settings');showSettings('shortcuts')}},
-      {title:'设置 · 存储管理',sub:'查看本地数据目录位置与磁盘可用空间',icon:ICONS.storage,keywords:'storage disk 存储 空间 目录',run:()=>{move('settings');showSettings('storage')}},
-      {title:'设置 · 运行状态',sub:'查看当前进程数量与实时内存占用',icon:ICONS.pulse,keywords:'trace diagnostics memory 运行状态 诊断 内存 进程',run:()=>{move('settings');showSettings('diagnostics')}},
-      {title:'设置 · 关于和更新',sub:marketEnabled?'查看当前版本信息，检查系统与插件市场更新':'查看系统版本，或在此一键安装官方插件市场',icon:ICONS.info,keywords:'about update version market 关于 更新 版本 内核 安装插件市场',run:()=>{move('settings');showSettings('about')}},
+      {title:'设置 · 常规外观',sub:'调整界面密度、文字大小、对比度与动画效果',icon:ICONS.settings,kbd:'Ctrl ,',keywords:'settings general 设置 常规 密度 字号 动画',run:()=>move('settings',{page:'general'})},
+      {title:'设置 · 键盘快捷键',sub:`修改命令面板（${cmdKey}）与搜索快捷键`,icon:ICONS.key,keywords:'shortcuts keymap 键盘 快捷键 热键',run:()=>move('settings',{page:'shortcuts'})},
+      {title:'设置 · 存储管理',sub:'查看本地数据目录位置与磁盘可用空间',icon:ICONS.storage,keywords:'storage disk 存储 空间 目录',run:()=>move('settings',{page:'storage'})},
+      {title:'设置 · 运行状态',sub:'查看当前进程数量与实时内存占用',icon:ICONS.pulse,keywords:'trace diagnostics memory 运行状态 诊断 内存 进程',run:()=>move('settings',{page:'diagnostics'})},
+      {title:'设置 · 关于和更新',sub:marketEnabled?'查看当前版本信息，检查系统与插件市场更新':'查看系统版本，或在此一键安装官方插件市场',icon:ICONS.info,keywords:'about update version market 关于 更新 版本 内核 安装插件市场',run:()=>move('settings',{page:'about'})},
       {title:rail.inert?'展开左侧导航栏':'收起左侧导航栏',sub:'显示或收起左侧导航图标栏',icon:ICONS.rail,kbd:'Ctrl B',keywords:'sidebar rail 导航 侧栏',run:()=>logo.click()},
       {title:'打开通知中心',sub:'查看插件安装、升级与系统提示记录',icon:ICONS.bell,keywords:'notifications notice 通知 消息',run:()=>openNotices(bell)},
       {title:'返回首页工作台',sub:'回到主界面与 AI 对话工作台',icon:ICONS.home,keywords:'home 首页 主页 起始台 工作台 返回',run:()=>move(undefined,{forceHome:true})},
@@ -330,6 +330,8 @@ export function platformNavigation({move,show,showSettings,openMarketRoute,runPl
       closeNotices(true)
       return
     }
+    // Let the open pane menu handle Escape and return focus before closing the rail.
+    if(event.target?.closest?.('.dock-panel-controls')?.querySelector('.dock-add-popover:not([hidden])'))return
     if(rail.inert)return
     if(document.activeElement?.closest('[aria-modal="true"]'))return
     event.preventDefault()
