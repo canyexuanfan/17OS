@@ -113,6 +113,8 @@ export class Marketplace {
   #directory
   #skinDirectory
   #inspectedCache=new Map()
+  #catalogProofCache=new Map()
+  #catalogProofTimer=null
   constructor({store,source,skinSource=null,fetcher,archives,marketArchives,communityCatalog=new Map(),communitySkinCatalog=new Map(),
     catalogCache=null,skinCatalogCache=null,onDownloadProgress=null,now=Date.now}){
     this.store=store
@@ -387,7 +389,39 @@ export class Marketplace {
     }
     return []
   }
-  async #inspectStoredPlugin(entry){
+  #scheduleCatalogProofClear(){
+    clearTimeout(this.#catalogProofTimer)
+    this.#catalogProofTimer=setTimeout(()=>{
+      this.#catalogProofTimer=null
+      this.#catalogProofCache.clear()
+      try{globalThis.gc?.()}catch{}
+    },8000)
+    this.#catalogProofTimer?.unref?.()
+  }
+  async #admitStoredOfficialCatalog(entry){
+    const hasDigest=typeof entry.catalogDigest==='string'
+    if(hasDigest){
+      const hit=this.#catalogProofCache.get(entry.catalogDigest)
+      if(hit&&entry.installedAt<hit.expires){
+        this.#scheduleCatalogProofClear()
+        return hit
+      }
+    }
+    const catalogBytes=hasDigest
+      ?await this.archives.read(entry.catalogDigest,CATALOG_LIMIT)
+      :Buffer.from(entry.catalog,'base64')
+    const proof=admitCatalog(catalogBytes,this.source,entry.installedAt)
+    if(hasDigest){
+      if(this.#catalogProofCache.size>=4){
+        const oldest=this.#catalogProofCache.keys().next().value
+        if(oldest!==undefined)this.#catalogProofCache.delete(oldest)
+      }
+      this.#catalogProofCache.set(entry.catalogDigest,proof)
+      this.#scheduleCatalogProofClear()
+    }
+    return proof
+  }
+  async #inspectStoredPlugin(entry,{includeEntries=false}={}){
     if(!this.archives)throw Error('插件签名档案库不可用')
     const byteBudget=entry.delivery===AUTHOR_DECLARATION?AUTHOR_VIEW_ARCHIVE_BYTES:
       entry.delivery===OFFICIAL_PLUGIN?OFFICIAL_PLUGIN_ARCHIVE_LIMIT:AUTHOR_RUNTIME_ARCHIVE_BYTES
@@ -414,7 +448,7 @@ export class Marketplace {
           catStat,
         ].join('|')
         const cached=this.#inspectedCache.get(memoKey)
-        if(cached)return cached
+        if(cached&&!includeEntries)return cached
       }
     }
     const archive=await this.archives.read(entry.sha256,byteBudget)
@@ -423,10 +457,7 @@ export class Marketplace {
       if((typeof entry.catalogDigest!=='string'&&typeof entry.catalog!=='string')||typeof entry.archiveSignature!=='string'||
         !Number.isSafeInteger(entry.installedAt)||entry.installedAt>this.now())
         throw Error('invalid official plugin witness')
-      const catalogBytes=typeof entry.catalogDigest==='string'
-        ?await this.archives.read(entry.catalogDigest,CATALOG_LIMIT)
-        :Buffer.from(entry.catalog,'base64')
-      const proof=admitCatalog(catalogBytes,this.source,entry.installedAt)
+      const proof=await this.#admitStoredOfficialCatalog(entry)
       const release=proof.entries.get(entry.releaseId)
       if(!release||release.packageSha256!==entry.sha256)throw Error('installed official plugin is not signed')
       verified=admitOfficialPluginArchive(release,archive,Buffer.from(entry.archiveSignature,'base64'))
@@ -434,15 +465,29 @@ export class Marketplace {
       verified=verifyStoredCommunityArchive(entry,archive)
     }
     const inspected=inspectAuthorPackage(verified)
-    const out={verified,contributions:inspected.contributions,runtime:inspected.runtime}
+    const workerPath=inspected.runtime?.worker?.entry
+    const workerEntry=workerPath?verified.envelope?.entries?.find(e=>e.path===workerPath):null
+    const lightVerified={
+      packageId:verified.packageId,
+      version:verified.version,
+      publisher:verified.publisher,
+      publisherName:verified.publisherName,
+      signingKey:verified.signingKey,
+      requestedPermissions:verified.requestedPermissions,
+      sha256:verified.sha256,
+      workerEntrySha256:workerEntry?sha256(workerEntry.data):null,
+    }
+    const cachedOut={verified:lightVerified,contributions:inspected.contributions,runtime:inspected.runtime}
     if(memoKey){
-      if(this.#inspectedCache.size>=128){
+      if(!this.#inspectedCache.has(memoKey)&&this.#inspectedCache.size>=128){
         const oldest=this.#inspectedCache.keys().next().value
         if(oldest!==undefined)this.#inspectedCache.delete(oldest)
       }
-      this.#inspectedCache.set(memoKey,out)
+      this.#inspectedCache.set(memoKey,cachedOut)
     }
-    return out
+    return includeEntries
+      ?{verified:{...lightVerified,entries:verified.envelope.entries},contributions:inspected.contributions,runtime:inspected.runtime}
+      :cachedOut
   }
   async #authorProjection(entry){
     return (await this.#inspectStoredPlugin(entry)).contributions
@@ -465,13 +510,13 @@ export class Marketplace {
     }
     return {revision:state.revision,packages:map}
   }
-  async resolveRuntimePackage(packageId,live=()=>true){
+  async resolveRuntimePackage(packageId,live=()=>true,{includeEntries=true}={}){
     for(let attempt=0;attempt<4;attempt++){
       const state=await this.store.read()
       const entry=state.community?.find(row=>row.packageId===packageId&&row.enabled&&
         (row.delivery===AUTHOR_RUNTIME_DELIVERY||row.delivery===OFFICIAL_PLUGIN))
       if(!entry||!entry.uiActivation)return null
-      const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry)
+      const {verified,contributions,runtime}=await this.#inspectStoredPlugin(entry,{includeEntries})
       if(!runtime||!live())return null
       const after=await this.store.read()
       if(!live())return null
@@ -486,7 +531,8 @@ export class Marketplace {
           sha256:entry.sha256,
           activation:entry.uiActivation,
           requestedPermissions:verified.requestedPermissions,
-          entries:verified.envelope.entries,
+          workerEntrySha256:verified.workerEntrySha256??null,
+          entries:includeEntries?(verified.entries??[]):[],
           contributions,
           runtime,
         }
@@ -1244,5 +1290,13 @@ export class Marketplace {
       throw Error('invalid market search response')
     return result
   }
-  cancel(){this.#view++;this.#plan=undefined;this.#paged.cancel()}
+  cancel(){
+    this.#view++
+    this.#plan=undefined
+    this.#catalog=undefined
+    this.#skinCatalog=undefined
+    this.#catalogProofCache.clear()
+    this.#paged.cancel()
+    setTimeout(()=>{try{globalThis.gc?.()}catch{}},300).unref()
+  }
 }

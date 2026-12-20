@@ -9,7 +9,44 @@ export function bindIdentitySlot({
   const btn=document.querySelector('#profile')
   if(!btn)return {refresh(){}}
 
-  let snapshot={providerAvailable:false,signedIn:false,user:null,serverUrl:'https://17os.hnwen17.top'}
+  const BADGE_CACHE_KEY='s17.shell.identity-badge.v1'
+  function loadCachedBadge(){
+    try{
+      const raw=localStorage.getItem(BADGE_CACHE_KEY)
+      if(!raw||raw.length>98304)return null
+      const parsed=JSON.parse(raw)
+      if(!parsed||typeof parsed!=='object')return null
+      return parsed
+    }catch{
+      return null
+    }
+  }
+  function saveCachedBadge(snap){
+    try{
+      if(!snap||typeof snap!=='object'){
+        localStorage.removeItem(BADGE_CACHE_KEY)
+        return
+      }
+      const light={
+        providerAvailable:Boolean(snap.providerAvailable),
+        signedIn:Boolean(snap.signedIn&&snap.user),
+        serverUrl:typeof snap.serverUrl==='string'?snap.serverUrl:'https://17os.hnwen17.top',
+        user:snap.signedIn&&snap.user?{
+          displayName:snap.user.displayName||'',
+          username:snap.user.username||'',
+          email:snap.user.email||'',
+          githubLogin:snap.user.githubLogin||'',
+          role:snap.user.role||'member',
+          avatarDataUrl:typeof snap.user.avatarDataUrl==='string'&&snap.user.avatarDataUrl.startsWith('data:image/')&&snap.user.avatarDataUrl.length<=68000
+            ?snap.user.avatarDataUrl:'',
+        }:null,
+      }
+      localStorage.setItem(BADGE_CACHE_KEY,JSON.stringify(light))
+    }catch{}
+  }
+
+  let snapshot=loadCachedBadge()||{providerAvailable:false,signedIn:false,user:null,serverUrl:'https://17os.hnwen17.top'}
+  let hasRefreshedOnce=false
   let popover=null
   let pollTimer=0
   let waitingLoginUrl=''
@@ -74,7 +111,9 @@ export function bindIdentitySlot({
     if(!bridge?.callIdentitySlot)return
     const res=await bridge.callIdentitySlot('account.getSession').catch(()=>null)
     if(res&&typeof res==='object'){
+      hasRefreshedOnce=true
       snapshot=res
+      saveCachedBadge(snapshot)
       syncAvatarButton()
       if(popover)renderPopover()
     }
@@ -82,6 +121,7 @@ export function bindIdentitySlot({
 
   async function startWebLogin(){
     stopPolling()
+    if(!hasRefreshedOnce)await refresh()
     if(!snapshot?.providerAvailable){
       void bridge?.openExternalUrl?.('https://17os.hnwen17.top/login').catch(()=>{})
       openPopover()
@@ -110,6 +150,7 @@ export function bindIdentitySlot({
       if(poll.status==='approved'&&poll.session){
         stopPolling()
         snapshot={...poll.session,providerAvailable:true}
+        saveCachedBadge(snapshot)
         syncAvatarButton()
         closePopover()
         recordNotice?.(`已同步十七°账号：${snapshot.user?.displayName||snapshot.user?.username}`)
@@ -191,6 +232,7 @@ export function bindIdentitySlot({
             const next=await bridge.callIdentitySlot('account.logout').catch(()=>null)
             if(next)snapshot={...next,providerAvailable:true}
             else snapshot={...snapshot,signedIn:false,user:null}
+            saveCachedBadge(snapshot)
             syncAvatarButton()
             closePopover()
             recordNotice?.('已退出十七°账号')
@@ -302,7 +344,14 @@ export function bindIdentitySlot({
     }
   })
 
+  function refreshIfActive(){
+    if(popover||snapshot?.signedIn)void refresh()
+  }
+
   syncAvatarButton()
-  setTimeout(()=>void refresh(),120)
-  return {refresh}
+  // Zero-worker cold boot: only wake up the identity provider worker on boot if a cached signed-in user badge needs verification.
+  if(snapshot?.signedIn){
+    setTimeout(()=>void refresh(),1800)
+  }
+  return {refresh,refreshIfActive}
 }

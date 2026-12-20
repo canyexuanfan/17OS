@@ -393,7 +393,7 @@ const identitySlot=bindIdentitySlot({
 refreshSavedAppearance(bridge)
 bridge?.onDockChanged?.(()=>{
   refreshSavedAppearance(bridge)
-  void identitySlot.refresh()
+  identitySlot.refreshIfActive?.()
   setTimeout(()=>{
     marketController?.syncAppearance?.()
     syncPluginFramesAppearance?.()

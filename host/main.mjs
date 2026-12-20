@@ -87,6 +87,12 @@ app.commandLine.appendSwitch('disable-background-networking')
 app.commandLine.appendSwitch('disable-component-update')
 app.commandLine.appendSwitch('disable-domain-reliability')
 app.commandLine.appendSwitch('no-pings')
+app.commandLine.appendSwitch('renderer-process-limit','3')
+app.commandLine.appendSwitch('js-flags','--optimize-for-size --max-semi-space-size=2 --expose-gc')
+app.commandLine.appendSwitch(
+  'disable-features',
+  'Translate,TranslateUI,MediaRouter,DialMediaRouteProvider,AutofillServerCommunication,Prerender2,BackForwardCache,SpareRendererForSitePerProcess,CalculateNativeWinOcclusion,OptimizationHints,AudioServiceOutOfProcess',
+)
 
 let window
 let generation=0
@@ -251,12 +257,7 @@ pluginRoute('os:plugin:settings-save',args=>args.length===3&&frontendBinding(arg
   market.saveAuthorSettings(binding,revision,values,live))
 route('os:platform:info',args=>args.length===1&&['storage','diagnostics'].includes(args[0]),
   async([page])=>{
-    const readResourceSnapshot=page==='diagnostics'
-      ?()=>pluginRuntime.callPackageWorker('shiqi.resources','resources.v1.snapshot',null,{
-          caller:{packageId:'shiqi.resources',kind:'self'},
-        })
-      :null
-    const info=await platformInfo(page,local,app,{readResourceSnapshot})
+    const info=await platformInfo(page,local,app)
     if(page!=='storage')return info
     return {
       ...info,
@@ -1074,7 +1075,8 @@ async function openWindow(){
     title:'十七°OS',width:1220,height:790,minWidth:680,minHeight:520,
     show:false,backgroundColor:'#f3f2ed',...chromeOptions,
     webPreferences:{preload:fileURLToPath(new URL('./preload.cjs',import.meta.url)),sandbox:true,contextIsolation:true,
-      nodeIntegration:false,webviewTag:false,webSecurity:true,backgroundThrottling:!args.includes('--hidden')},
+      nodeIntegration:false,webviewTag:false,webSecurity:true,spellcheck:false,enableWebSQL:false,v8CacheOptions:'none',
+      backgroundThrottling:!args.includes('--hidden')},
   })
   window=frame
   if(process.platform==='win32'){
@@ -1139,7 +1141,7 @@ async function openWindow(){
     if(args.includes('--show-inactive'))frame.showInactive()
     else frame.show()
   }
-  void loadShellMarketAssets().catch(()=>{})
+  setTimeout(()=>{try{globalThis.gc?.()}catch{}},3500).unref()
   if(args.includes('--probe')){
     const proof=await frame.webContents.executeJavaScript(`JSON.stringify({
       slots:document.querySelectorAll('[data-slot]').length,settings:!!document.querySelector('#settings'),

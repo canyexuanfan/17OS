@@ -70,6 +70,7 @@ function buildWorkerEnv(resolved,dataDir,tmpDir,baseEnv=process.env){
     if(typeof baseEnv[key]==='string')env[key]=baseEnv[key]
   }
   env.ELECTRON_RUN_AS_NODE='1'
+  env.NODE_OPTIONS='--max-semi-space-size=2 --max-old-space-size=96'
   env.TMP=tmpDir
   env.TEMP=tmpDir
   env.TMPDIR=tmpDir
@@ -193,7 +194,7 @@ export class PluginRuntime {
       source.inFlight.get(entry.id)===entry
     if(!current())throw Error('delegation expired')
     const market=await this.#openMarketplace()
-    const target=await market.resolveRuntimePackage(recipient,current)
+    const target=await market.resolveRuntimePackage(recipient,current,{includeEntries:false})
     const methods=target?.contributions.filter(c=>c.kind==='runtime-capability'&&c.capability===capability).flatMap(c=>c.methods)
     const discovery='tools.describeForAgent'
     if(!current()||!target?.runtime.worker||target.packageId!==recipient||
@@ -401,6 +402,7 @@ export class PluginRuntime {
     const lease=this.#leases.get(token)
     if(!lease)return false
     this.#leases.delete(token)
+    lease.filesMap?.clear?.()
     if(typeof this.#onLeaseClosed==='function'){
       try{this.#onLeaseClosed({token:lease.token,packageId:lease.packageId})}catch{}
     }
@@ -411,6 +413,7 @@ export class PluginRuntime {
         item.origin?.lease===lease||item.origin?.contexts?.includes(lease))
     }
     this.#scheduleIdle(this.#workers.get(lease.packageId),1000)
+    setTimeout(()=>{try{globalThis.gc?.()}catch{}},1200).unref()
     return true
   }
 
@@ -428,16 +431,17 @@ export class PluginRuntime {
     return Boolean(lease.owner)
   }
 
-  #scheduleIdle(handle,delay=20_000){
+  #scheduleIdle(handle,delay){
     if(!handle)return
+    const hasView=()=>Array.from(this.#leases.values()).some(lease=>lease.packageId===handle.packageId||lease.owner===handle)
     const reclaimable=()=>handle.idleSafe&&!handle.closing&&!handle.inFlight.size&&!handle.waiting.length&&!handle.hostCalls&&
-      this.#workers.get(handle.packageId)===handle&&
-      !Array.from(this.#leases.values()).some(lease=>lease.packageId===handle.packageId||lease.owner===handle)
+      this.#workers.get(handle.packageId)===handle&&!hasView()
     clearTimeout(handle.idleTimer)
     if(!reclaimable())return
+    const effectiveDelay=delay!==undefined?delay:2_000
     handle.idleTimer=setTimeout(()=>{
       if(reclaimable())void this.#terminateWorker(handle,'plugin worker idle')
-    },delay)
+    },effectiveDelay)
     handle.idleTimer.unref()
   }
 
@@ -605,7 +609,7 @@ export class PluginRuntime {
       })
     }
     const market=await this.#openMarketplace()
-    const target=await market.resolveRuntimePackage(targetPackageId,live)
+    const target=await market.resolveRuntimePackage(targetPackageId,live,{includeEntries:false})
     if(!target||!target.runtime.worker||!live())throw Error('target provider plugin unavailable')
     const exported=target.contributions.some(item=>
       item.kind==='runtime-capability'&&
@@ -637,7 +641,7 @@ export class PluginRuntime {
     if(typeof method!=='string'||!METHOD_RE.test(method)||!serializedWithinBudget(params,MAX_RPC_PARAMS_BYTES))
       throw Error('invalid plugin worker call')
     const market=await this.#openMarketplace()
-    const resolved=resolvedTarget??await market.resolveRuntimePackage(packageId,live)
+    const resolved=resolvedTarget??await market.resolveRuntimePackage(packageId,live,{includeEntries:false})
     if(!resolved||!resolved.runtime.worker||!live())throw Error('plugin worker unavailable')
     if(expectedSha256&&resolved.sha256!==expectedSha256)throw Error('plugin package digest changed')
     if(expectedActivation&&resolved.activation!==expectedActivation)throw Error('plugin activation lease changed')
@@ -805,18 +809,31 @@ export class PluginRuntime {
       const entryStat=await lstat(workerEntryPath).catch(()=>null)
       if(marker===resolved.sha256&&entryStat?.isFile()&&!entryStat.isSymbolicLink()){
         const actualSha=sha256(await readFile(workerEntryPath))
-        const expectedEntry=resolved.entries.find(e=>e.path===workerSpec.entry)
-        if(expectedEntry&&actualSha===sha256(expectedEntry.data)){
+        const expectedSha=resolved.workerEntrySha256||
+          (Array.isArray(resolved.entries)&&resolved.entries.length
+            ?(()=>{const hit=resolved.entries.find(e=>e.path===workerSpec.entry);return hit?sha256(hit.data):null})()
+            :null)
+        if(expectedSha&&actualSha===expectedSha){
           return {targetDir,workerEntryPath}
         }
       }
       await rm(targetDir,{recursive:true,force:true}).catch(()=>{})
     }
 
+    let entriesToWrite=resolved.entries
+    if(!Array.isArray(entriesToWrite)||!entriesToWrite.length){
+      const market=await this.#openMarketplace()
+      const full=await market.resolveRuntimePackage(resolved.packageId,()=>!this.#closed,{includeEntries:true})
+      if(!full||full.sha256!==resolved.sha256||!Array.isArray(full.entries)||!full.entries.length){
+        throw Error('plugin archive entries unavailable')
+      }
+      entriesToWrite=full.entries
+    }
+
     const stageDir=`${targetDir}.${randomUUID()}.tmp`
     await mkdir(stageDir,{recursive:true})
     try{
-      for(const entry of resolved.entries){
+      for(const entry of entriesToWrite){
         const parts=entry.path.split('/')
         if(parts.some(seg=>!seg||seg==='.'||seg==='..'||seg.includes('\\')))
           throw Error('unsafe archive entry path')
