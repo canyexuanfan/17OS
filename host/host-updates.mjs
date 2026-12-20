@@ -127,10 +127,13 @@ export function resolveHostInstallerUrls(release,fileName){
     const clean=releaseUrl(raw)
     if(clean&&!list.includes(clean))list.push(clean)
   }
-  add(release?.url)
-  if(validVersion(release?.version)&&typeof fileName==='string'&&/^[A-Za-z0-9._-]+$/.test(fileName)){
-    add(`https://17os.hnwen17.top/dl/core/${release.version}/${fileName}`)
+  const hasAsset=validVersion(release?.version)&&typeof fileName==='string'&&/^[A-Za-z0-9._-]+$/.test(fileName)
+  if(hasAsset){
     add(`https://github.com/canyexuanfan/17OS/releases/download/v${release.version}/${fileName}`)
+  }
+  add(release?.url)
+  if(hasAsset){
+    add(`https://17os.hnwen17.top/dl/core/${release.version}/${fileName}`)
   }
   return list
 }

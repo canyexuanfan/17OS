@@ -1,18 +1,18 @@
 {
-  "catalogUrl": "https://17os.hnwen17.top/dl/catalog/catalog.json",
+  "catalogUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/catalog.json",
   "catalogUrls": [
-    "https://17os.hnwen17.top/dl/catalog/catalog.json",
     "https://raw.githubusercontent.com/canyexuanfan/17OS/market/catalog.json",
-    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json"
+    "https://github.com/canyexuanfan/17OS/releases/download/market-catalog/catalog.json",
+    "https://17os.hnwen17.top/dl/catalog/catalog.json"
   ],
   "packageBaseUrls": [
-    "https://17os.hnwen17.top/dl/market/{tag}/",
-    "https://github.com/canyexuanfan/17OS/releases/download/{tag}/"
+    "https://github.com/canyexuanfan/17OS/releases/download/{tag}/",
+    "https://17os.hnwen17.top/dl/market/{tag}/"
   ],
-  "directoryUrl": "https://17os.hnwen17.top/dl/directory/index.json",
+  "directoryUrl": "https://raw.githubusercontent.com/canyexuanfan/17OS/market/directory/index.json",
   "directoryUrls": [
-    "https://17os.hnwen17.top/dl/directory/index.json",
-    "https://raw.githubusercontent.com/canyexuanfan/17OS/market/directory/index.json"
+    "https://raw.githubusercontent.com/canyexuanfan/17OS/market/directory/index.json",
+    "https://17os.hnwen17.top/dl/directory/index.json"
   ],
   "catalogKeys": {
     "17os-market-202612": "Q/H3gSRJzj0QscAhJQO7xlDCi2t3ht4IzbOk0xwA9Pw="

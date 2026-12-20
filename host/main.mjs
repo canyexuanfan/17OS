@@ -370,7 +370,7 @@ route('os:host:install-update',noArgs,async(_,live)=>{
     const finalInstaller=join(updatesDir,fileName)
     const partFile=finalInstaller+'.'+process.pid+'.part'
     await unlink(partFile).catch(()=>{})
-    const deadline=Date.now()+240000
+    const deadline=Date.now()+45*60*1000
     const startedAt=Date.now()
     let lastProgressAt=0
     const reportHostProgress=(phase,doneBytes,force=false)=>{
@@ -398,19 +398,32 @@ route('os:host:install-update',noArgs,async(_,live)=>{
       const installerUrls=policy.source.schema==='s17.desktop.host-source/1'
         ?resolveHostInstallerUrls(release,fileName)
         :[release.url]
-      const stacks=chromiumFetcher?[chromiumFetcher,undefined,chromiumFetcher,undefined,chromiumFetcher,undefined]:[undefined,undefined,undefined,undefined]
-      for(let attempt=0;attempt<stacks.length;attempt++){
+      const attempts=[]
+      for(const u of installerUrls){
+        if(chromiumFetcher)attempts.push({url:u,fetcher:chromiumFetcher})
+        attempts.push({url:u,fetcher:undefined})
+      }
+      for(const u of installerUrls){
+        if(chromiumFetcher)attempts.push({url:u,fetcher:chromiumFetcher})
+      }
+      for(let attempt=0;attempt<attempts.length;attempt++){
         const remainingMs=deadline-Date.now()
         if(remainingMs<=5000)throw Error('下载更新安装包超时，请检查网络连接后重试')
-        const attemptSignal=AbortSignal.timeout(Math.min(remainingMs,120000))
+        const {url:candidateUrl,fetcher:attemptFetcher}=attempts[attempt]
+        const stallCtrl=new AbortController()
+        let stallTimer=setTimeout(()=>stallCtrl.abort(Error('下载连接响应缓慢，自动切换线路')),15000)
+        const resetStall=()=>{
+          clearTimeout(stallTimer)
+          stallTimer=setTimeout(()=>stallCtrl.abort(Error('下载传输停滞，自动切换备用线路')),15000)
+        }
+        const attemptSignal=AbortSignal.any([stallCtrl.signal,AbortSignal.timeout(remainingMs)])
         const rangeHeaders=bytes>0?{range:`bytes=${bytes}-`}:undefined
-        const candidateUrl=installerUrls[attempt%installerUrls.length]||release.url
         if(attempt>0)reportHostProgress(bytes>0?'resuming':'retrying',bytes,true)
         try{
-          const response=await openHostReleaseInstaller(policy.source,candidateUrl,attemptSignal,stacks[attempt],rangeHeaders)
+          const response=await openHostReleaseInstaller(policy.source,candidateUrl,attemptSignal,attemptFetcher,rangeHeaders)
+          resetStall()
           const contentRange=response.headers?.get?.('content-range')||''
           if(bytes>0&&response.status===206&&contentRange.startsWith(`bytes ${bytes}-`)){
-            // Seamless HTTP Range resume from exact byte offset
             reportHostProgress('resuming',bytes,true)
           }else if(response.status===200){
             if(bytes>0){
@@ -424,6 +437,7 @@ route('os:host:install-update',noArgs,async(_,live)=>{
           if(!response.body)throw Error('下载更新安装包响应不完整')
           for await(const chunk of response.body){
             attemptSignal.throwIfAborted()
+            resetStall()
             const buf=Buffer.from(chunk)
             if(bytes+buf.length>release.bytes)throw Error('安装包体积超出签名声明上限')
             await handle.write(buf,0,buf.length,bytes)
@@ -438,10 +452,12 @@ route('os:host:install-update',noArgs,async(_,live)=>{
         }catch(err){
           lastNetErr=err
           if(/超出签名声明上限|校验未通过|被重定向|可用空间不足/.test(String(err?.message||'')))throw err
-          if(attempt+1<stacks.length){
-            await new Promise(r=>setTimeout(r,500*(attempt+1)))
+          if(attempt+1<attempts.length){
+            await new Promise(r=>setTimeout(r,350))
             continue
           }
+        }finally{
+          clearTimeout(stallTimer)
         }
       }
       if(!completed){
