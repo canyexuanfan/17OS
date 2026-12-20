@@ -1,3 +1,4 @@
+import {bindIdentitySlot} from './identity-slot.mjs'
 import {createPanelControl} from './panel-control.mjs'
 import {platformNavigation} from './platform-navigation.mjs'
 import {createWorkspaceDock} from './workspace-dock-view.mjs'
@@ -382,9 +383,17 @@ onShellAppearanceApplied(()=>{
   marketController?.syncAppearance?.()
   syncPluginFramesAppearance?.()
 })
+const identitySlot=bindIdentitySlot({
+  bridge,
+  openAccountSettings:()=>move('settings',{page:'cat:account'}),
+  openMarket:()=>move('market'),
+  recordNotice:platform.record,
+  el,
+})
 refreshSavedAppearance(bridge)
 bridge?.onDockChanged?.(()=>{
   refreshSavedAppearance(bridge)
+  void identitySlot.refresh()
   setTimeout(()=>{
     marketController?.syncAppearance?.()
     syncPluginFramesAppearance?.()

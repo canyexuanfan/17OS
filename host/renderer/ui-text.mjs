@@ -162,6 +162,7 @@ export const SHELL_LOCALE_ZH_CN=Object.freeze({
   'placements.emptyTitle':'当前尚未安装可配置挂载位置的面板或会话标签插件',
   'placements.emptyFilterTitle':'当前筛选条件下没有匹配的插件',
   'placements.emptyDesc':'前往插件市场安装会话伴随插件（如轨迹、上下文、用量、工作区）或工程面板（如文件管理器、代码编辑器、Git、终端）后，即可在此自由组合它们的挂载位置。',
+  'settings.group.account':'账号与内测',
   'settings.group.runtime':'运行环境',
   'settings.group.agent':'Agent 与模型',
   'settings.group.conversation':'对话与会话',

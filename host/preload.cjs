@@ -64,5 +64,7 @@ contextBridge.exposeInMainWorld('shiqiOS',Object.freeze({
   apply:ticket=>ipcRenderer.invoke('os:market:apply',ticket),
   search:query=>ipcRenderer.invoke('os:market:search',query),
   cancel:()=>ipcRenderer.invoke('os:market:cancel'),
+  openExternalUrl:url=>ipcRenderer.invoke('os:shell:open-external',url),
+  callIdentitySlot:(method,params=null)=>ipcRenderer.invoke('os:identity:call',method,params),
   copyText:text=>ipcRenderer.invoke('os:clipboard:write',text),
 }))

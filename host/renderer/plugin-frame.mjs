@@ -7,6 +7,7 @@ import {shellText} from './ui-text.mjs'
 const mountedFrames=new Set()
 const shellActions=new Set([
   'copyText',
+  'openExternalUrl',
   'notice',
   'toggleRail',
   'setStageExpanded',
@@ -195,6 +196,9 @@ export function createPluginFrame({
     if(!open)throw Error('plugin view closed')
     if(action==='copyText'&&typeof payload?.text==='string'&&payload.text.length<=2048){
       return bridge.copyText(payload.text)
+    }
+    if(action==='openExternalUrl'&&typeof payload?.url==='string'&&payload.url.length<=1024){
+      return bridge.openExternalUrl?.(payload.url)
     }
     if(action==='notice'&&typeof payload?.text==='string'&&payload.text.length<=512){
       record?.(payload.text)

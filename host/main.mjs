@@ -1,5 +1,5 @@
 import * as electronModule from 'electron'
-const {app,BrowserWindow,clipboard,dialog,ipcMain,protocol,session}=electronModule
+const {app,BrowserWindow,clipboard,dialog,ipcMain,protocol,session,shell}=electronModule
 import {storageLayout} from './storage-layout.mjs'
 import {prepareInitialDock} from './initial-dock.mjs'
 import {spawn} from 'node:child_process'
@@ -24,6 +24,7 @@ import {
 } from './webview-surfaces.mjs'
 import {compareVersions} from '../plugins/sdk/semver.mjs'
 import {admitCommunityCatalog,admitCommunitySkinCatalog} from '../plugins/marketplace/community-feed.mjs'
+import {communityUrl} from '../plugins/marketplace/community-network.mjs'
 import {directoryPageRequest} from '../plugins/marketplace/paged-directory.mjs'
 protocol.registerSchemesAsPrivileged([
   {scheme:'s17-market',privileges:{standard:true,secure:true,corsEnabled:true,supportFetchAPI:true}},
@@ -975,6 +976,41 @@ pluginRoute('os:plugin:search',args=>args.length===3&&typeof args[0]==='string'&
     finally{authorSearch.close('plugin service complete')}
   },live))
 route('os:market:cancel',noArgs,releaseView)
+const IDENTITY_SLOT_METHODS=Object.freeze([
+  'account.getSession',
+  'account.refresh',
+  'account.beginWebLogin',
+  'account.pollWebLogin',
+  'account.logout',
+])
+route('os:shell:open-external',args=>args.length===1&&typeof args[0]==='string'&&args[0].length>0&&args[0].length<=1024,
+  async([rawUrl])=>{
+    let validHref=communityUrl(rawUrl)?.href
+    if(!validHref&&!app.isPackaged){
+      try{
+        const parsed=new URL(rawUrl)
+        if(parsed.protocol==='http:'&&(parsed.hostname==='localhost'||parsed.hostname==='127.0.0.1')&&!parsed.username&&!parsed.password){
+          validHref=parsed.href
+        }
+      }catch{}
+    }
+    if(!validHref)throw Error('仅允许在系统浏览器中打开受信任的 HTTPS 外部网页')
+    await shell.openExternal(validHref)
+    return true
+  })
+route('os:identity:call',args=>(args.length===1||args.length===2)&&typeof args[0]==='string'&&IDENTITY_SLOT_METHODS.includes(args[0]),
+  async([method,params],live)=>{
+    const marketSvc=await openMarketplace().catch(()=>null)
+    if(!marketSvc)return {ok:true,providerAvailable:false,defaultLoginUrl:'https://17os.hnwen17.top/login'}
+    const providers=await marketSvc.listRuntimeProviders('service:service',live).catch(()=>[])
+    const hit=(Array.isArray(providers)?providers:[]).find(p=>Array.isArray(p?.methods)&&p.methods.includes(method))
+    if(!hit)return {ok:true,providerAvailable:false,defaultLoginUrl:'https://17os.hnwen17.top/login'}
+    const res=await pluginRuntime.callPackageWorker(hit.packageId,method,params??{},{
+      caller:{packageId:'shiqi.host.identity',kind:'peer',capability:'service:service'},
+      live,
+    })
+    return {...(res&&typeof res==='object'?res:{}),providerAvailable:true,packageId:hit.packageId}
+  })
 route('os:clipboard:write',args=>args.length===1&&typeof args[0]==='string'&&args[0].length<=2048,([text])=>{
   clipboard.writeText(text)
   return true

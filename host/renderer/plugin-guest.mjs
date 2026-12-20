@@ -220,6 +220,7 @@ async function mountGuest({
     callProvider:({packageId:targetPkg,capability,method,params=null})=>
       request('callProvider',{packageId:targetPkg,capability,method,params}),
     copyText:text=>request('copyText',{text}),
+    openExternalUrl:url=>request('openExternalUrl',{url}),
     notify:text=>request('notice',{text}),
     getPrefs:()=>request('getPrefs',null).catch(()=>({})),
     setPrefs:(patch,options=null)=>request('setPrefs',options?.replace===true?{patch,replace:true}:patch),

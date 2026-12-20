@@ -5,6 +5,11 @@ import {SETTINGS_CATEGORY_TARGETS,SYSTEM_SETTINGS_TARGETS} from '../../plugins/s
 // while new plugin categories dynamically create their own tab without locking the left sidebar.
 
 export const SETTINGS_GROUP_ICONS=Object.freeze({
+  account:Object.freeze([
+    'M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+    'M5 20a7 7 0 0 1 14 0',
+    'M17.5 11.5l1.5 1.5 3-3',
+  ]),
   runtime:Object.freeze([
     'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
     'm7.5 10 3 2.5-3 2.5',
@@ -73,6 +78,16 @@ export function classifySettingsContribution(view,textFn=k=>k){
   const rawCat=String(view?.category??'').trim()
   const catLower=rawCat.toLowerCase()
   const pkg=String(view?.rawPackageId??view?.packageId??'').toLowerCase()
+
+  if(
+    catLower.includes('账号')||
+    catLower.includes('内测')||
+    catLower==='account'||
+    pkg==='shiqi.account'||
+    pkg.endsWith('.account')
+  ){
+    return groupCategory('cat:account',textFn)
+  }
 
   if(
     catLower.includes('运行环境')||
